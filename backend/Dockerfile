@@ -16,9 +16,11 @@ COPY backend /app/backend
 COPY config /app/config
 COPY sql /app/sql
 WORKDIR /app/backend
-RUN mkdir -p /app/data && chown -R gateway:gateway /app
+RUN mkdir -p /app/data \
+    && chmod +x /app/backend/docker-entrypoint.sh \
+    && chown -R gateway:gateway /app
 USER gateway
-ENV POLICY_PATH=/app/config/example_policy.yaml \
+ENV POLICY_PATH=/app/data/policy.yaml \
     DATA_DIR=/app/data \
     DATABASE_ADAPTER=postgres \
     VAULT_BACKEND=postgres \
@@ -27,4 +29,4 @@ ENV POLICY_PATH=/app/config/example_policy.yaml \
     GATEWAY_PORT=8000
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"
-CMD ["uvicorn", "privacy_gateway.main:app", "--host", "0.0.0.0", "--port", "8000"]
+ENTRYPOINT ["/app/backend/docker-entrypoint.sh"]

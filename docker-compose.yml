@@ -32,19 +32,26 @@ services:
       context: .
       dockerfile: backend/Dockerfile
     env_file:
-      - .env.example
+      - path: .env
+        required: false
     environment:
-      DATABASE_ADAPTER: postgres
-      POSTGRES_DSN: postgresql://gateway:gateway@postgres:5432/clinic_dw
-      POSTGRES_STATEMENT_TIMEOUT_MS: "15000"
-      VAULT_BACKEND: postgres
-      VAULT_POSTGRES_DSN: postgresql://gateway:gateway@postgres:5432/gateway_vault
-      VAULT_REDIS_URL: redis://redis:6379/0
+      DATABASE_ADAPTER: ${DATABASE_ADAPTER:-postgres}
+      # Source warehouse. Override POSTGRES_DSN in .env to point Compose at another database.
+      # Inside Compose the bundled fixture hostname is `postgres`, not localhost.
+      POSTGRES_DSN: ${POSTGRES_DSN:-postgresql://gateway:gateway@postgres:5432/clinic_dw}
+      POSTGRES_STATEMENT_TIMEOUT_MS: ${POSTGRES_STATEMENT_TIMEOUT_MS:-15000}
+      VAULT_BACKEND: ${VAULT_BACKEND:-postgres}
+      # Vault stays on its own database even when the queried source changes.
+      VAULT_POSTGRES_DSN: ${VAULT_POSTGRES_DSN:-postgresql://gateway:gateway@postgres:5432/gateway_vault}
+      VAULT_REDIS_URL: ${VAULT_REDIS_URL:-redis://redis:6379/0}
+      VAULT_MASTER_KEY: ${VAULT_MASTER_KEY:-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=}
       AUDIT_SQLITE_PATH: /app/data/audit.sqlite
-      POLICY_PATH: /app/config/example_policy.yaml
-      CORS_ORIGINS: http://localhost:8080,http://localhost:5173
-      MCP_ALLOWED_HOSTS: localhost:*,127.0.0.1:*,gateway:*,gateway:8000
-      MCP_ALLOWED_ORIGINS: http://localhost:*,http://127.0.0.1:*,http://localhost:8080
+      DATA_DIR: /app/data
+      # Writable copy of the example policy so Decode UI "Save policy" works in Docker.
+      POLICY_PATH: ${POLICY_PATH:-/app/data/policy.yaml}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080,http://localhost:5173}
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-localhost:*,127.0.0.1:*,gateway:*,gateway:8000}
+      MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-http://localhost:*,http://127.0.0.1:*,http://localhost:8080}
     ports:
       - "8000:8000"
     depends_on:

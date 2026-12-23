@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { api, clearSession, getToken, getUsername, login, type Json } from './api'
 import { ClassificationConsole } from './Classification'
+import { DataSourceConsole } from './DataSource'
 
-type View = 'overview' | 'decode' | 'playground' | 'classification' | 'audit'
+type View = 'overview' | 'datasource' | 'decode' | 'playground' | 'classification' | 'audit'
 
 type PolicyTable = {
   database: string
@@ -150,6 +151,8 @@ export default function App() {
   const [playResult, setPlayResult] = useState<Json | null>(null)
   const [schema, setSchema] = useState<Json | null>(null)
   const [tokenHint, setTokenHint] = useState('policy tokens')
+  const [datasource, setDatasource] = useState<Json | null>(null)
+  const [classificationTab, setClassificationTab] = useState<'needs_review' | 'all' | 'phi' | 'approved'>('needs_review')
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
@@ -159,17 +162,19 @@ export default function App() {
   async function refresh() {
     setError('')
     try {
-      const [kpiData, sessionData, auditData, schemaData] = await Promise.all([
+      const [kpiData, sessionData, auditData, schemaData, sourceData] = await Promise.all([
         api.kpis(),
         api.sessions(),
         api.audit(),
         api.schemas(),
+        api.datasource(),
       ])
       setKpis(kpiData)
       setSessions(sessionData.sessions)
       setAudit(auditData.events)
       setChainValid(auditData.chain_valid)
       setSchema(schemaData)
+      setDatasource(sourceData)
       const prefixes = Array.isArray(schemaData.token_prefixes) ? schemaData.token_prefixes.map(String) : []
       setTokenHint(prefixes.length ? prefixes.map((prefix) => `${prefix}_`).join(' / ') : 'policy tokens')
       const tables = Array.isArray(schemaData.tables) ? (schemaData.tables as PolicyTable[]) : []
@@ -227,6 +232,7 @@ export default function App() {
 
   const titles: Record<View, { title: string; subtitle: string }> = {
     overview: { title: 'Control plane', subtitle: 'Policy-driven warehouse access · fail-closed allowlist' },
+    datasource: { title: 'Data Source', subtitle: 'Connect PostgreSQL, scan schemas, then review before go-live' },
     decode: { title: 'Human decode', subtitle: `Rehydrate ${tokenHint} tokens for authorized staff` },
     playground: { title: 'Query playground', subtitle: 'Exercise Mode 1 aggregates and Mode 2 tokenization' },
     classification: { title: 'Schema & Classification', subtitle: 'Safe Harbor review queue · fail-closed until approved' },
@@ -247,6 +253,7 @@ export default function App() {
           {(
             [
               ['overview', 'Overview'],
+              ['datasource', 'Data Source'],
               ['decode', 'Decode sessions'],
               ['playground', 'Playground'],
               ['classification', 'Schema & Classification'],
@@ -294,6 +301,23 @@ export default function App() {
               <Kpi label="Blocked queries" value={kpis.blocked_queries == null ? '—' : String(kpis.blocked_queries)} />
               <Kpi label="Default k" value={kpis.default_k == null ? '—' : String(kpis.default_k)} />
             </div>
+            <section className="card stack quickstart">
+              <div className="row spread">
+                <div>
+                  <h3>Connect a PostgreSQL database</h3>
+                  <p className="muted">
+                    Test a read-only connection, scan schemas, and review Safe Harbor tags without editing YAML.
+                    Active source: {String((datasource?.active as Json | undefined)?.name || 'example default')}
+                    {(datasource?.active as Json | undefined)?.database
+                      ? ` · ${String((datasource?.active as Json).database)}`
+                      : ''}
+                  </p>
+                </div>
+                <button className="btn primary" onClick={() => setView('datasource')}>
+                  Open Data Source
+                </button>
+              </div>
+            </section>
             <div className="grid-2">
               <section className="card">
                 <h3>Active Mode 2 sessions</h3>
@@ -412,7 +436,20 @@ export default function App() {
           </div>
         ) : null}
 
-        {view === 'classification' ? <ClassificationConsole onError={setError} /> : null}
+        {view === 'datasource' ? (
+          <DataSourceConsole
+            onError={setError}
+            onReview={() => {
+              setClassificationTab('needs_review')
+              setView('classification')
+              void refresh()
+            }}
+          />
+        ) : null}
+
+        {view === 'classification' ? (
+          <ClassificationConsole onError={setError} initialTab={classificationTab} />
+        ) : null}
 
         {view === 'audit' ? (
           <section className="card">

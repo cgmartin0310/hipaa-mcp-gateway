@@ -166,7 +166,7 @@ class PolicyDocument(BaseModel):
     quoted_identifiers: bool = True
     catalog: Catalog
     denied_objects: list[DeniedObject] = Field(default_factory=list)
-    allowed_tables: dict[str, TablePolicy]
+    allowed_tables: dict[str, TablePolicy] = Field(default_factory=dict)
     mode1: Mode1Rules = Field(default_factory=Mode1Rules)
     mode2: Mode2Rules = Field(default_factory=Mode2Rules)
 

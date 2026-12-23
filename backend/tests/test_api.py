@@ -86,6 +86,28 @@ def test_rest_gateway_and_decode_ui_flow():
             "/api/v1/classification/inventory",
             headers={"Authorization": "Bearer test-agent-token"},
         ).status_code == 403
+        assert client.get("/api/v1/datasource").status_code == 401
+        assert client.get(
+            "/api/v1/datasource",
+            headers={"Authorization": "Bearer test-agent-token"},
+        ).status_code == 403
+        source = client.get("/api/v1/datasource", headers=headers)
+        assert source.status_code == 200
+        assert "password" not in source.text.lower()
+        assert "postgresql://" not in source.text.lower()
+        bad_scheme = client.post(
+            "/api/v1/datasource/test",
+            headers=headers,
+            json={"dsn": "mysql://reader:secret@localhost:3306/db"},
+        )
+        assert bad_scheme.status_code == 400
+        sql = client.post(
+            "/api/v1/datasource/sql",
+            headers=headers,
+            json={"database": "clinic_dw", "schemas": ["PREP"], "role_name": "gateway_reader"},
+        )
+        assert sql.status_code == 200
+        assert "<READONLY_PASSWORD>" in sql.json()["sql"]
         identifiers = client.get("/api/v1/classification/identifiers", headers=headers)
         assert identifiers.status_code == 200
         assert len(identifiers.json()["identifiers"]) == 18

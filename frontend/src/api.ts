@@ -70,11 +70,23 @@ export const api = {
     }),
   classificationIdentifiers: () => request<Json>('/api/v1/classification/identifiers'),
   classificationInventory: () => request<Json>('/api/v1/classification/inventory'),
-  classificationScan: (sample_patterns: boolean) =>
+  classificationScan: (sample_patterns: boolean, schemas?: string[]) =>
     request<Json>('/api/v1/classification/scan', {
       method: 'POST',
-      body: JSON.stringify({ sample_patterns }),
+      body: JSON.stringify({ sample_patterns, schemas }),
     }),
+  datasource: () => request<Json>('/api/v1/datasource'),
+  datasourceTest: (body: Json) =>
+    request<Json>('/api/v1/datasource/test', { method: 'POST', body: JSON.stringify(body) }),
+  datasourceSql: (body: Json) =>
+    request<Json>('/api/v1/datasource/sql', { method: 'POST', body: JSON.stringify(body) }),
+  datasourceActivate: (body: Json) =>
+    request<Json>('/api/v1/datasource/activate', { method: 'POST', body: JSON.stringify(body) }),
+  datasourceActivateSaved: (id: string) =>
+    request<Json>(`/api/v1/datasource/${encodeURIComponent(id)}/activate`, { method: 'POST' }),
+  datasourceDefault: () => request<Json>('/api/v1/datasource/default', { method: 'POST' }),
+  datasourceDelete: (id: string) =>
+    request<Json>(`/api/v1/datasource/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   classificationUpdate: (table: string, column: string, body: Json) =>
     request<Json>(`/api/v1/classification/columns/${encodeURIComponent(table)}/${encodeURIComponent(column)}`, {
       method: 'PATCH',

@@ -6,7 +6,7 @@ from privacy_gateway.policy.loader import Policy
 from privacy_gateway.settings import Settings
 
 
-def create_adapter(settings: Settings, policy: Policy | None = None):
+def create_adapter(settings: Settings, policy: Policy | None = None, dsn: str | None = None):
     kind = settings.database_adapter.lower()
     if kind == "postgres":
         catalog = policy.document.catalog.database if policy else None
@@ -16,7 +16,7 @@ def create_adapter(settings: Settings, policy: Policy | None = None):
                 (table.schema_name, table.table) for table in policy.document.allowed_tables.values()
             ]
         return PostgresAdapter(
-            settings.postgres_dsn,
+            dsn or settings.postgres_dsn,
             statement_timeout_ms=settings.postgres_statement_timeout_ms,
             catalog_database=catalog,
             quoted_relations=relations,

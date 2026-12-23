@@ -2,16 +2,25 @@
 
 from __future__ import annotations
 
+import shutil
+import threading
+from pathlib import Path
 from typing import Any
 
 import sqlglot
 
+from privacy_gateway.adapters.factory import create_adapter
 from privacy_gateway.audit.log import AuditLog
+from privacy_gateway.datasource.bootstrap import bootstrap_policy, catalog_matches_database
+from privacy_gateway.datasource.dsn import parse_connection, parse_dsn, scrub_secrets, spec_from_dsn_masked
+from privacy_gateway.datasource.probe import test_connection
+from privacy_gateway.datasource.sqlgen import generate_readonly_sql
+from privacy_gateway.datasource.store import DatasourceStore
 from privacy_gateway.errors import GatewayError, PolicyViolation
 from privacy_gateway.modes.aggregate import strip_leaky_columns, suppress_small_groups
 from privacy_gateway.modes.tokenize import decode_payload, tokenize_rows
 from privacy_gateway.policy.ast_guard import SqlGuard, normalize_dialect
-from privacy_gateway.policy.loader import Policy
+from privacy_gateway.policy.loader import Policy, load_policy
 from privacy_gateway.settings import Settings
 from privacy_gateway.vault.crypto import decode_master_key
 from privacy_gateway.vault.store import TokenVault
@@ -40,22 +49,36 @@ class GatewayService:
             settings.resolve_path(settings.policy_path),
             settings.resolve_path(settings.data_dir),
         )
+        self.datasources = DatasourceStore(
+            settings.resolve_path(settings.data_dir) / "datasources.sqlite",
+            self.master_key,
+        )
+        self._swap_lock = threading.Lock()
+        self.default_dsn = settings.postgres_dsn
 
     def replace_policy(self, policy: Policy) -> None:
         self.policy = policy
         self.guard = SqlGuard(policy)
         self.classifications.replace_policy(policy)
+        self._refresh_adapter_policy()
 
     def list_schemas(self) -> dict[str, Any]:
         return self.policy.public_schema()
 
-    def scan_schema(self, *, sample_patterns: bool = False, actor: str = "human") -> dict[str, Any]:
+    def scan_schema(
+        self,
+        *,
+        sample_patterns: bool = False,
+        schemas: list[str] | None = None,
+        actor: str = "human",
+    ) -> dict[str, Any]:
         from privacy_gateway.classify.discovery import discover_and_merge
 
         summary = discover_and_merge(
             self.policy,
             self.adapter,
             sample_patterns=sample_patterns,
+            schemas=schemas,
         )
         self.policy.reindex()
         self.replace_policy(self.policy)
@@ -71,7 +94,259 @@ class GatewayService:
             ),
         )
         inventory = self.classifications.inventory()
+        self._refresh_adapter_policy()
         return {"scan": summary, "kpis": inventory["kpis"], "last_scan": inventory["last_scan"]}
+
+    def datasource_status(self) -> dict[str, Any]:
+        active = self.datasources.active_public()
+        default_meta = spec_from_dsn_masked(self.default_dsn)
+        using_default = active is None
+        current = (
+            {
+                **default_meta,
+                "id": "default",
+                "name": "Example / environment default",
+                "status": "active",
+                "is_default": True,
+                "is_readonly": True,
+            }
+            if using_default
+            else {**active, "is_default": False}
+        )
+        return {
+            "active": current,
+            "using_default": using_default,
+            "saved": self.datasources.list_public(),
+            "default": {
+                "id": "default",
+                "name": "Example / environment default",
+                **default_meta,
+            },
+        }
+
+    def test_datasource(self, payload: dict[str, Any], *, actor: str) -> dict[str, Any]:
+        spec = parse_connection(payload)
+        try:
+            result = test_connection(
+                spec,
+                statement_timeout_ms=self.settings.postgres_statement_timeout_ms,
+            )
+        except GatewayError as exc:
+            self.audit.append(
+                event_type="datasource_test",
+                actor=actor,
+                decision="blocked",
+                reason=scrub_secrets(
+                    f"Connection test failed for {spec.username}@{spec.host}:{spec.port}/{spec.database}: {exc.message}",
+                    [spec.password, spec.to_dsn()],
+                ),
+            )
+            raise
+        self.audit.append(
+            event_type="datasource_test",
+            actor=actor,
+            decision="allowed",
+            reason=(
+                f"Connection test succeeded for {spec.username}@{spec.host}:{spec.port}/{spec.database}; "
+                f"readonly={result['is_readonly']}; schemas={len(result['schemas'])}."
+            ),
+        )
+        return result
+
+    def generate_datasource_sql(self, payload: dict[str, Any], *, actor: str) -> dict[str, Any]:
+        generated = generate_readonly_sql(
+            database=str(payload.get("database") or ""),
+            schemas=[str(item) for item in (payload.get("schemas") or [])],
+            role_name=str(payload.get("role_name") or "gateway_reader"),
+            tables=[str(item) for item in (payload.get("tables") or [])],
+        )
+        self.audit.append(
+            event_type="datasource_sql",
+            actor=actor,
+            decision="allowed",
+            reason=(
+                f"Generated read-only role SQL for database {generated['database']} "
+                f"role {generated['role_name']} with password placeholder only."
+            ),
+        )
+        return generated
+
+    def activate_datasource(self, payload: dict[str, Any], *, actor: str) -> dict[str, Any]:
+        spec = parse_connection(payload)
+        probe = self.test_datasource(payload, actor=actor)
+        schemas = [str(item).strip() for item in (payload.get("schemas") or []) if str(item).strip()]
+        if not schemas:
+            schemas = [row["schema"] for row in probe["schemas"] if row.get("table_count")]
+        if not schemas and probe["schemas"]:
+            schemas = [probe["schemas"][0]["schema"]]
+        sample_patterns = bool(payload.get("sample_patterns"))
+        scan = bool(payload.get("scan", True))
+
+        with self._swap_lock:
+            self._snapshot_default_policy()
+            saved = self.datasources.save(
+                spec,
+                is_readonly=bool(probe["is_readonly"]),
+                activate=True,
+            )
+            database = str(probe.get("database") or spec.database)
+            if not catalog_matches_database(self.policy, database):
+                policy = bootstrap_policy(
+                    database=database,
+                    schema=schemas[0] if schemas else "public",
+                    default_k=self.settings.default_k,
+                )
+                self._write_policy(policy)
+                self.replace_policy(policy)
+            self._swap_adapter(spec.to_dsn())
+
+        scan_result = None
+        if scan:
+            scan_result = self.scan_schema(
+                sample_patterns=sample_patterns,
+                schemas=schemas,
+                actor=actor,
+            )
+            self._write_policy(self.policy)
+
+        self.audit.append(
+            event_type="datasource_activate",
+            actor=actor,
+            decision="allowed",
+            reason=(
+                f"Activated data source {spec.username}@{spec.host}:{spec.port}/{spec.database}; "
+                f"readonly={probe['is_readonly']}; scanned={scan}."
+            ),
+        )
+        return {
+            "connection": saved,
+            "probe": {k: v for k, v in probe.items() if k != "connection"},
+            "scan": scan_result,
+            "active": self.datasource_status()["active"],
+            "needs_review": (scan_result or {}).get("kpis", {}).get("needs_review"),
+        }
+
+    def activate_saved_datasource(self, connection_id: str, *, actor: str) -> dict[str, Any]:
+        spec = self.datasources.spec_for(connection_id)
+        probe = test_connection(spec, statement_timeout_ms=self.settings.postgres_statement_timeout_ms)
+        with self._swap_lock:
+            self._snapshot_default_policy()
+            saved = self.datasources.activate(connection_id)
+            database = str(probe.get("database") or spec.database)
+            if not catalog_matches_database(self.policy, database):
+                policy = bootstrap_policy(
+                    database=database,
+                    schema=self.policy.document.catalog.schema_name or "public",
+                    default_k=self.settings.default_k,
+                )
+                self._write_policy(policy)
+                self.replace_policy(policy)
+            self._swap_adapter(spec.to_dsn())
+        self.audit.append(
+            event_type="datasource_activate",
+            actor=actor,
+            decision="allowed",
+            reason=f"Activated saved data source {spec.username}@{spec.host}:{spec.port}/{spec.database}.",
+        )
+        return {"connection": saved, "active": self.datasource_status()["active"], "probe": probe}
+
+    def use_default_datasource(self, *, actor: str) -> dict[str, Any]:
+        with self._swap_lock:
+            self.datasources.deactivate_all()
+            self._restore_default_policy()
+            self._swap_adapter(self.default_dsn)
+        self.audit.append(
+            event_type="datasource_default",
+            actor=actor,
+            decision="allowed",
+            reason="Switched back to the example / environment default data source.",
+        )
+        return self.datasource_status()
+
+    def delete_datasource(self, connection_id: str, *, actor: str) -> dict[str, Any]:
+        public = self.datasources.get_public(connection_id)
+        was_active = bool(public.get("is_active"))
+        self.datasources.delete(connection_id)
+        if was_active:
+            self.use_default_datasource(actor=actor)
+        self.audit.append(
+            event_type="datasource_delete",
+            actor=actor,
+            decision="allowed",
+            reason=f"Removed saved data source {public['username']}@{public['host']}/{public['database']}.",
+        )
+        return {"deleted": public, "active": self.datasource_status()["active"]}
+
+    def restore_active_datasource(self) -> None:
+        dsn = self.datasources.active_dsn()
+        if not dsn:
+            return
+        spec = parse_dsn(dsn)
+        if not catalog_matches_database(self.policy, spec.database):
+            policy = bootstrap_policy(
+                database=spec.database,
+                schema=self.policy.document.catalog.schema_name or "public",
+                default_k=self.settings.default_k,
+            )
+            sidecar = self.classifications.sidecar_path
+            if sidecar.exists():
+                try:
+                    policy = load_policy(sidecar)
+                except Exception:
+                    pass
+            self.replace_policy(policy)
+        self._swap_adapter(dsn)
+
+    def _swap_adapter(self, dsn: str) -> None:
+        adapter = create_adapter(self.settings, self.policy, dsn=dsn)
+        previous = self.adapter
+        self.adapter = adapter
+        try:
+            previous.close()
+        except Exception:
+            pass
+
+    def _refresh_adapter_policy(self) -> None:
+        if not hasattr(self.adapter, "catalog_database"):
+            return
+        self.adapter.catalog_database = self.policy.document.catalog.database
+        self.adapter.quoted_relations = [
+            (table.schema_name, table.table) for table in self.policy.document.allowed_tables.values()
+        ]
+
+    def _policy_path(self) -> Path:
+        return self.settings.resolve_path(self.settings.policy_path)
+
+    def _default_policy_path(self) -> Path:
+        return self.settings.resolve_path(self.settings.data_dir) / "policy.default.yaml"
+
+    def _snapshot_default_policy(self) -> None:
+        if self.datasources.active_public() is not None:
+            return
+        target = self._default_policy_path()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(self.classifications.render_yaml(), encoding="utf-8")
+
+    def _restore_default_policy(self) -> None:
+        snapshot = self._default_policy_path()
+        target = self._policy_path()
+        if snapshot.exists():
+            if target.parent.exists() and os_access_write(target):
+                shutil.copyfile(snapshot, target)
+            policy = load_policy(snapshot)
+        else:
+            policy = load_policy(target)
+        self.replace_policy(policy)
+
+    def _write_policy(self, policy: Policy) -> None:
+        path = self._policy_path()
+        self.classifications.replace_policy(policy)
+        rendered = self.classifications.render_yaml()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(rendered, encoding="utf-8")
+        except OSError:
+            self.classifications._write_sidecar()
 
     def query_aggregate(
         self,
@@ -236,3 +511,11 @@ def _canonicalize_columns(columns, rows, table):
     new_columns = [canon(c) for c in columns]
     new_rows = [{canon(k): v for k, v in row.items()} for row in rows]
     return new_columns, new_rows
+
+
+def os_access_write(path: Path) -> bool:
+    import os
+
+    if path.exists():
+        return os.access(path, os.W_OK)
+    return os.access(path.parent, os.W_OK)
