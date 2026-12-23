@@ -33,9 +33,45 @@ class GatewayService:
         self.audit = audit
         self.guard = SqlGuard(policy)
         self.master_key = decode_master_key(settings.vault_master_key)
+        from privacy_gateway.classify.store import ClassificationStore
+
+        self.classifications = ClassificationStore(
+            policy,
+            settings.resolve_path(settings.policy_path),
+            settings.resolve_path(settings.data_dir),
+        )
+
+    def replace_policy(self, policy: Policy) -> None:
+        self.policy = policy
+        self.guard = SqlGuard(policy)
+        self.classifications.replace_policy(policy)
 
     def list_schemas(self) -> dict[str, Any]:
         return self.policy.public_schema()
+
+    def scan_schema(self, *, sample_patterns: bool = False, actor: str = "human") -> dict[str, Any]:
+        from privacy_gateway.classify.discovery import discover_and_merge
+
+        summary = discover_and_merge(
+            self.policy,
+            self.adapter,
+            sample_patterns=sample_patterns,
+        )
+        self.policy.reindex()
+        self.replace_policy(self.policy)
+        self.classifications.mark_scan(summary)
+        self.audit.append(
+            event_type="classification_scan",
+            actor=actor,
+            decision="allowed",
+            reason=(
+                f"Schema scan completed; added {summary['added_columns']} columns, "
+                f"preserved {summary['preserved_approved']} approved tags, "
+                f"sampling={'on' if sample_patterns else 'off'}."
+            ),
+        )
+        inventory = self.classifications.inventory()
+        return {"scan": summary, "kpis": inventory["kpis"], "last_scan": inventory["last_scan"]}
 
     def query_aggregate(
         self,

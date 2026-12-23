@@ -232,6 +232,33 @@ th { color: var(--muted); font-weight: 550; font-size: 11px; text-transform: upp
   color: var(--muted);
 }
 
+.tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+.tabs button {
+  border: 1px solid var(--line);
+  background: var(--bg-soft);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 8px 12px;
+}
+.tabs button.active { color: var(--text); border-color: var(--accent); }
+
+.check { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+.check input { width: auto; }
+
+.badge {
+  display: inline-flex;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11px;
+  border: 1px solid var(--line);
+}
+.badge.needs_review, .badge.unclassified { color: #fbbf24; border-color: #fbbf24; }
+.badge.approved { color: var(--ok); border-color: var(--ok); }
+
+.table-wrap.tall { max-height: 560px; }
+tr.selected td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+pre.diff { max-height: 520px; overflow: auto; white-space: pre-wrap; }
+
 @media (max-width: 980px) {
   .app { grid-template-columns: 1fr; }
   .sidebar { border-right: 0; border-bottom: 1px solid var(--line); }

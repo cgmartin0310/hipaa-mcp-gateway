@@ -58,6 +58,16 @@ def require_agent(authorization: str | None = Header(default=None)) -> str:
     raise HTTPException(status_code=401, detail={"error": "UNAUTHORIZED", "message": "Agent bearer token required"})
 
 
+def require_human_only(authorization: str | None = Header(default=None)) -> str:
+    actor = require_human(authorization)
+    if actor == "agent":
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "FORBIDDEN", "message": "Human Decode UI login required"},
+        )
+    return actor
+
+
 def require_human(authorization: str | None = Header(default=None)) -> str:
     settings = get_settings()
     token = extract_bearer(authorization)

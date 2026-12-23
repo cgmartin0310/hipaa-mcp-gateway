@@ -2,6 +2,9 @@
 # POLICY_PATH at your private policy. Any table not listed under allowed_tables
 # is denied. Direct identifiers never leave Mode 1; Mode 2 tokenizes them
 # inside the HIPAA boundary.
+# column_classifications is the Safe Harbor source of truth (45 CFR §164.514(b)(2)).
+# Derived date/identifier/group/measure lists are rebuilt from approved tags on load.
+# Legacy policies without column_classifications still load; listed columns are treated as approved.
 
 version: 1
 name: example_clinic
@@ -9,26 +12,22 @@ example: true
 dialect_default: postgres
 default_k: 5
 quoted_identifiers: true
-
 catalog:
   database: CLINIC_DW
   schema: PREP
-
-# Explicit deny — evaluated before the allowlist. Fail closed.
 denied_objects:
-  - database: CLINIC_DW
-    schema: HR
-    table: EMPLOYEES
-    reason: Contains SSNs and workforce identifiers; never expose to agents.
-  - database: EXTERNAL_RECORDS
-    schema: "*"
-    table: "*"
-    reason: EXTERNAL_RECORDS.PREP and all EXTERNAL_RECORDS objects are out of scope.
-  - database: CLINIC_DW
-    schema: PREP
-    table: LEGACY_APPOINTMENTS
-    reason: Legacy appointment extract is not approved for agent access.
-
+- database: CLINIC_DW
+  schema: HR
+  table: EMPLOYEES
+  reason: Contains SSNs and workforce identifiers; never expose to agents.
+- database: EXTERNAL_RECORDS
+  schema: '*'
+  table: '*'
+  reason: EXTERNAL_RECORDS.PREP and all EXTERNAL_RECORDS objects are out of scope.
+- database: CLINIC_DW
+  schema: PREP
+  table: LEGACY_APPOINTMENTS
+  reason: Legacy appointment extract is not approved for agent access.
 allowed_tables:
   APPOINTMENT:
     database: CLINIC_DW
@@ -42,10 +41,10 @@ allowed_tables:
     token_prefix: APT
     row_id: AppointmentId
     date_columns:
-      - ApptDate
-      - DateOfService
-      - PaidDate
-      - DenialDate
+    - ApptDate
+    - DateOfService
+    - PaidDate
+    - DenialDate
     relative_intervals:
       days_since_dos:
         from: DateOfService
@@ -58,47 +57,248 @@ allowed_tables:
         from: DateOfService
         to: PaidDate
     direct_identifiers:
-      - PatientFirstName
-      - PatientLastName
-      - DateOfBirth
-      - Phone
-      - Email
-      - Address
+    - PatientFirstName
+    - PatientLastName
+    - DateOfBirth
+    - Phone
+    - Email
+    - Address
     entity_id_columns:
       PatientId: PAT
       AppointmentId: APT
     groupable_columns:
-      - Status
-      - ClinicId
-      - ServiceType
-      - DenialReason
-      - TherapistId
-      - PayerType
+    - Status
+    - ClinicId
+    - ServiceType
+    - DenialReason
+    - TherapistId
+    - PayerType
     measure_columns:
-      - DurationMinutes
-      - BilledAmount
-      - PaidAmount
+    - DurationMinutes
+    - BilledAmount
+    - PaidAmount
     columns:
-      - AppointmentId
-      - PatientId
-      - PatientFirstName
-      - PatientLastName
-      - DateOfBirth
-      - ApptDate
-      - DateOfService
-      - ApptTime
-      - Status
-      - TherapistId
-      - ClinicId
-      - ServiceType
-      - DurationMinutes
-      - DenialReason
-      - DenialDate
-      - BilledAmount
-      - PaidAmount
-      - PaidDate
-      - PayerType
-
+    - AppointmentId
+    - PatientId
+    - PatientFirstName
+    - PatientLastName
+    - DateOfBirth
+    - ApptDate
+    - DateOfService
+    - ApptTime
+    - Status
+    - TherapistId
+    - ClinicId
+    - ServiceType
+    - DurationMinutes
+    - DenialReason
+    - DenialDate
+    - BilledAmount
+    - PaidAmount
+    - PaidDate
+    - PayerType
+    column_classifications:
+      AppointmentId:
+        hipaa: true
+        safe_harbor: 18
+        action: tokenize
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Entity identifier derived from entity_id_columns; tokenized in
+          Mode 2.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      PatientId:
+        hipaa: true
+        safe_harbor: 18
+        action: tokenize
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Entity identifier derived from entity_id_columns; tokenized in
+          Mode 2.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      PatientFirstName:
+        hipaa: true
+        safe_harbor: 1
+        action: strip
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Name identifier derived from direct_identifiers.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      PatientLastName:
+        hipaa: true
+        safe_harbor: 1
+        action: strip
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Name identifier derived from direct_identifiers.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      DateOfBirth:
+        hipaa: true
+        safe_harbor: 3
+        action: strip
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Direct identifier and date derived from the existing policy lists.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      ApptDate:
+        hipaa: true
+        safe_harbor: 3
+        action: date_shift
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Date column derived from date_columns; shifted in Mode 2.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      DateOfService:
+        hipaa: true
+        safe_harbor: 3
+        action: date_shift
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Date column derived from date_columns; shifted in Mode 2.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      ApptTime:
+        hipaa: true
+        action: allow
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Allowlisted operational column derived from the existing policy.
+        risk_class: quasi_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      Status:
+        hipaa: true
+        action: allow_group
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Grouping dimension derived from groupable_columns.
+        risk_class: quasi_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      TherapistId:
+        hipaa: true
+        action: allow_group
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Grouping dimension derived from groupable_columns.
+        risk_class: quasi_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      ClinicId:
+        hipaa: true
+        action: allow_group
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Grouping dimension derived from groupable_columns.
+        risk_class: quasi_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      ServiceType:
+        hipaa: true
+        action: allow_group
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Grouping dimension derived from groupable_columns.
+        risk_class: quasi_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      DurationMinutes:
+        hipaa: false
+        action: allow_measure
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Measure column derived from measure_columns.
+        risk_class: non_phi
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      DenialReason:
+        hipaa: true
+        action: allow_group
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Grouping dimension derived from groupable_columns.
+        risk_class: quasi_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      DenialDate:
+        hipaa: true
+        safe_harbor: 3
+        action: date_shift
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Date column derived from date_columns; shifted in Mode 2.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      BilledAmount:
+        hipaa: false
+        action: allow_measure
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Measure column derived from measure_columns.
+        risk_class: non_phi
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      PaidAmount:
+        hipaa: false
+        action: allow_measure
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Measure column derived from measure_columns.
+        risk_class: non_phi
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      PaidDate:
+        hipaa: true
+        safe_harbor: 3
+        action: date_shift
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Date column derived from date_columns; shifted in Mode 2.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      PayerType:
+        hipaa: true
+        action: allow_group
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Grouping dimension derived from groupable_columns.
+        risk_class: quasi_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
   PATIENT:
     database: CLINIC_DW
     schema: PREP
@@ -111,45 +311,200 @@ allowed_tables:
     token_prefix: PAT
     row_id: PatientId
     date_columns:
-      - DateOfBirth
-      - CreatedDate
+    - DateOfBirth
+    - CreatedDate
     relative_intervals:
       days_since_created:
         from: CreatedDate
         to: today
     direct_identifiers:
-      - PatientFirstName
-      - PatientLastName
-      - DateOfBirth
-      - Phone
-      - Email
-      - Address
-      - City
-      - Zip
+    - PatientFirstName
+    - PatientLastName
+    - DateOfBirth
+    - Phone
+    - Email
+    - Address
+    - City
+    - Zip
     entity_id_columns:
       PatientId: PAT
     groupable_columns:
-      - Gender
-      - ClinicId
-      - InsuranceType
-      - State
+    - Gender
+    - ClinicId
+    - InsuranceType
+    - State
     measure_columns: []
     columns:
-      - PatientId
-      - PatientFirstName
-      - PatientLastName
-      - DateOfBirth
-      - Phone
-      - Email
-      - Address
-      - City
-      - State
-      - Zip
-      - Gender
-      - ClinicId
-      - InsuranceType
-      - CreatedDate
-
+    - PatientId
+    - PatientFirstName
+    - PatientLastName
+    - DateOfBirth
+    - Phone
+    - Email
+    - Address
+    - City
+    - State
+    - Zip
+    - Gender
+    - ClinicId
+    - InsuranceType
+    - CreatedDate
+    column_classifications:
+      PatientId:
+        hipaa: true
+        safe_harbor: 18
+        action: tokenize
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Entity identifier derived from entity_id_columns; tokenized in
+          Mode 2.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      PatientFirstName:
+        hipaa: true
+        safe_harbor: 1
+        action: strip
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Name identifier derived from direct_identifiers.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      PatientLastName:
+        hipaa: true
+        safe_harbor: 1
+        action: strip
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Name identifier derived from direct_identifiers.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      DateOfBirth:
+        hipaa: true
+        safe_harbor: 3
+        action: strip
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Direct identifier and date derived from the existing policy lists.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      Phone:
+        hipaa: true
+        safe_harbor: 4
+        action: strip
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Telephone identifier derived from direct_identifiers.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      Email:
+        hipaa: true
+        safe_harbor: 6
+        action: strip
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Email identifier derived from direct_identifiers.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      Address:
+        hipaa: true
+        safe_harbor: 2
+        action: strip
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Sub-state geography derived from direct_identifiers; stripped from
+          Mode 2 output and blocked in Mode 1. New scans recommend block until reviewed.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      City:
+        hipaa: true
+        safe_harbor: 2
+        action: strip
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Sub-state geography derived from direct_identifiers; stripped from
+          Mode 2 output and blocked in Mode 1. New scans recommend block until reviewed.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      State:
+        hipaa: true
+        safe_harbor: 2
+        action: allow_state
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: State is Safe Harbor geography that may be grouped.
+        risk_class: quasi_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      Zip:
+        hipaa: true
+        safe_harbor: 2
+        action: strip
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Sub-state geography derived from direct_identifiers; stripped from
+          Mode 2 output and blocked in Mode 1. New scans recommend block until reviewed.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      Gender:
+        hipaa: true
+        action: allow_group
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Grouping dimension derived from groupable_columns.
+        risk_class: quasi_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      ClinicId:
+        hipaa: true
+        action: allow_group
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Grouping dimension derived from groupable_columns.
+        risk_class: quasi_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      InsuranceType:
+        hipaa: true
+        action: allow_group
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Grouping dimension derived from groupable_columns.
+        risk_class: quasi_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      CreatedDate:
+        hipaa: true
+        safe_harbor: 3
+        action: date_shift
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Date column derived from date_columns; shifted in Mode 2.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
   REFERRAL:
     database: CLINIC_DW
     schema: PREP
@@ -162,40 +517,170 @@ allowed_tables:
     token_prefix: REF
     row_id: ReferralId
     date_columns:
-      - ReferralDate
+    - ReferralDate
     relative_intervals:
       days_since_referral:
         from: ReferralDate
         to: today
     direct_identifiers:
-      - PatientFirstName
-      - PatientLastName
-      - DateOfBirth
-      - Phone
-      - ReferringProvider
+    - PatientFirstName
+    - PatientLastName
+    - DateOfBirth
+    - Phone
+    - ReferringProvider
     entity_id_columns:
       PatientId: PAT
       ReferralId: REF
     groupable_columns:
-      - Status
-      - Specialty
-      - ClinicId
+    - Status
+    - Specialty
+    - ClinicId
     measure_columns:
-      - DaysWaiting
+    - DaysWaiting
     columns:
-      - ReferralId
-      - PatientId
-      - PatientFirstName
-      - PatientLastName
-      - DateOfBirth
-      - Phone
-      - ReferralDate
-      - ReferringProvider
-      - Status
-      - Specialty
-      - ClinicId
-      - DaysWaiting
-
+    - ReferralId
+    - PatientId
+    - PatientFirstName
+    - PatientLastName
+    - DateOfBirth
+    - Phone
+    - ReferralDate
+    - ReferringProvider
+    - Status
+    - Specialty
+    - ClinicId
+    - DaysWaiting
+    column_classifications:
+      ReferralId:
+        hipaa: true
+        safe_harbor: 18
+        action: tokenize
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Entity identifier derived from entity_id_columns; tokenized in
+          Mode 2.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      PatientId:
+        hipaa: true
+        safe_harbor: 18
+        action: tokenize
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Entity identifier derived from entity_id_columns; tokenized in
+          Mode 2.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      PatientFirstName:
+        hipaa: true
+        safe_harbor: 1
+        action: strip
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Name identifier derived from direct_identifiers.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      PatientLastName:
+        hipaa: true
+        safe_harbor: 1
+        action: strip
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Name identifier derived from direct_identifiers.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      DateOfBirth:
+        hipaa: true
+        safe_harbor: 3
+        action: strip
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Direct identifier and date derived from the existing policy lists.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      Phone:
+        hipaa: true
+        safe_harbor: 4
+        action: strip
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Telephone identifier derived from direct_identifiers.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      ReferralDate:
+        hipaa: true
+        safe_harbor: 3
+        action: date_shift
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Date column derived from date_columns; shifted in Mode 2.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      ReferringProvider:
+        hipaa: true
+        safe_harbor: 1
+        action: strip
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Name identifier derived from direct_identifiers.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      Status:
+        hipaa: true
+        action: allow_group
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Grouping dimension derived from groupable_columns.
+        risk_class: quasi_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      Specialty:
+        hipaa: true
+        action: allow_group
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Grouping dimension derived from groupable_columns.
+        risk_class: quasi_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      ClinicId:
+        hipaa: true
+        action: allow_group
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Grouping dimension derived from groupable_columns.
+        risk_class: quasi_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      DaysWaiting:
+        hipaa: false
+        action: allow_measure
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Measure column derived from measure_columns.
+        risk_class: non_phi
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
   WAITLIST:
     database: CLINIC_DW
     schema: PREP
@@ -208,38 +693,157 @@ allowed_tables:
     token_prefix: WLT
     row_id: WaitlistId
     date_columns:
-      - AddedDate
+    - AddedDate
     relative_intervals:
       days_waiting:
         from: AddedDate
         to: today
     direct_identifiers:
-      - PatientFirstName
-      - PatientLastName
-      - DateOfBirth
-      - Phone
+    - PatientFirstName
+    - PatientLastName
+    - DateOfBirth
+    - Phone
     entity_id_columns:
       PatientId: PAT
       WaitlistId: WLT
     groupable_columns:
-      - Priority
-      - ClinicId
-      - ServiceType
-      - Status
+    - Priority
+    - ClinicId
+    - ServiceType
+    - Status
     measure_columns: []
     columns:
-      - WaitlistId
-      - PatientId
-      - PatientFirstName
-      - PatientLastName
-      - DateOfBirth
-      - Phone
-      - AddedDate
-      - Priority
-      - ClinicId
-      - ServiceType
-      - Status
-
+    - WaitlistId
+    - PatientId
+    - PatientFirstName
+    - PatientLastName
+    - DateOfBirth
+    - Phone
+    - AddedDate
+    - Priority
+    - ClinicId
+    - ServiceType
+    - Status
+    column_classifications:
+      WaitlistId:
+        hipaa: true
+        safe_harbor: 18
+        action: tokenize
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Entity identifier derived from entity_id_columns; tokenized in
+          Mode 2.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      PatientId:
+        hipaa: true
+        safe_harbor: 18
+        action: tokenize
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Entity identifier derived from entity_id_columns; tokenized in
+          Mode 2.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      PatientFirstName:
+        hipaa: true
+        safe_harbor: 1
+        action: strip
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Name identifier derived from direct_identifiers.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      PatientLastName:
+        hipaa: true
+        safe_harbor: 1
+        action: strip
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Name identifier derived from direct_identifiers.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      DateOfBirth:
+        hipaa: true
+        safe_harbor: 3
+        action: strip
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Direct identifier and date derived from the existing policy lists.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      Phone:
+        hipaa: true
+        safe_harbor: 4
+        action: strip
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Telephone identifier derived from direct_identifiers.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      AddedDate:
+        hipaa: true
+        safe_harbor: 3
+        action: date_shift
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Date column derived from date_columns; shifted in Mode 2.
+        risk_class: direct_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      Priority:
+        hipaa: true
+        action: allow_group
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Grouping dimension derived from groupable_columns.
+        risk_class: quasi_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      ClinicId:
+        hipaa: true
+        action: allow_group
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Grouping dimension derived from groupable_columns.
+        risk_class: quasi_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      ServiceType:
+        hipaa: true
+        action: allow_group
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Grouping dimension derived from groupable_columns.
+        risk_class: quasi_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      Status:
+        hipaa: true
+        action: allow_group
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Grouping dimension derived from groupable_columns.
+        risk_class: quasi_identifier
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
   UTILIZATION:
     database: CLINIC_DW
     schema: PREP
@@ -249,14 +853,84 @@ allowed_tables:
     mode2: false
     passthrough: true
     columns:
-      - ClinicId
-      - WeekStart
-      - ScheduledHours
-      - AvailableHours
-      - UtilizationRate
-      - TherapistCount
-      - ServiceType
-
+    - ClinicId
+    - WeekStart
+    - ScheduledHours
+    - AvailableHours
+    - UtilizationRate
+    - TherapistCount
+    - ServiceType
+    column_classifications:
+      ClinicId:
+        hipaa: false
+        action: allow
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Non-PHI pass-through column derived from the existing allowlist.
+        risk_class: non_phi
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      WeekStart:
+        hipaa: false
+        action: allow
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Non-PHI pass-through column derived from the existing allowlist.
+        risk_class: non_phi
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      ScheduledHours:
+        hipaa: false
+        action: allow
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Non-PHI pass-through column derived from the existing allowlist.
+        risk_class: non_phi
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      AvailableHours:
+        hipaa: false
+        action: allow
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Non-PHI pass-through column derived from the existing allowlist.
+        risk_class: non_phi
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      UtilizationRate:
+        hipaa: false
+        action: allow
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Non-PHI pass-through column derived from the existing allowlist.
+        risk_class: non_phi
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      TherapistCount:
+        hipaa: false
+        action: allow
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Non-PHI pass-through column derived from the existing allowlist.
+        risk_class: non_phi
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      ServiceType:
+        hipaa: false
+        action: allow
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Non-PHI pass-through column derived from the existing allowlist.
+        risk_class: non_phi
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
   OPENSLOTS:
     database: CLINIC_DW
     schema: PREP
@@ -266,14 +940,84 @@ allowed_tables:
     mode2: false
     passthrough: true
     columns:
-      - SlotId
-      - ClinicId
-      - SlotDate
-      - StartTime
-      - DurationMinutes
-      - TherapistId
-      - ServiceType
-
+    - SlotId
+    - ClinicId
+    - SlotDate
+    - StartTime
+    - DurationMinutes
+    - TherapistId
+    - ServiceType
+    column_classifications:
+      SlotId:
+        hipaa: false
+        action: allow
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Non-PHI pass-through column derived from the existing allowlist.
+        risk_class: non_phi
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      ClinicId:
+        hipaa: false
+        action: allow
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Non-PHI pass-through column derived from the existing allowlist.
+        risk_class: non_phi
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      SlotDate:
+        hipaa: false
+        action: allow
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Non-PHI pass-through column derived from the existing allowlist.
+        risk_class: non_phi
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      StartTime:
+        hipaa: false
+        action: allow
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Non-PHI pass-through column derived from the existing allowlist.
+        risk_class: non_phi
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      DurationMinutes:
+        hipaa: false
+        action: allow
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Non-PHI pass-through column derived from the existing allowlist.
+        risk_class: non_phi
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      TherapistId:
+        hipaa: false
+        action: allow
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Non-PHI pass-through column derived from the existing allowlist.
+        risk_class: non_phi
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      ServiceType:
+        hipaa: false
+        action: allow
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Non-PHI pass-through column derived from the existing allowlist.
+        risk_class: non_phi
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
   RATES:
     database: CLINIC_DW
     schema: PREP
@@ -283,26 +1027,85 @@ allowed_tables:
     mode2: false
     passthrough: true
     columns:
-      - RateId
-      - ServiceType
-      - PayerType
-      - UnitRate
-      - EffectiveDate
-      - ClinicId
-
+    - RateId
+    - ServiceType
+    - PayerType
+    - UnitRate
+    - EffectiveDate
+    - ClinicId
+    column_classifications:
+      RateId:
+        hipaa: false
+        action: allow
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Non-PHI pass-through column derived from the existing allowlist.
+        risk_class: non_phi
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      ServiceType:
+        hipaa: false
+        action: allow
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Non-PHI pass-through column derived from the existing allowlist.
+        risk_class: non_phi
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      PayerType:
+        hipaa: false
+        action: allow
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Non-PHI pass-through column derived from the existing allowlist.
+        risk_class: non_phi
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      UnitRate:
+        hipaa: false
+        action: allow
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Non-PHI pass-through column derived from the existing allowlist.
+        risk_class: non_phi
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      EffectiveDate:
+        hipaa: false
+        action: allow
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Non-PHI pass-through column derived from the existing allowlist.
+        risk_class: non_phi
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
+      ClinicId:
+        hipaa: false
+        action: allow
+        status: approved
+        confidence: 1.0
+        source: human
+        rationale: Non-PHI pass-through column derived from the existing allowlist.
+        risk_class: non_phi
+        reviewed_by: policy
+        reviewed_at: '2026-12-23T17:31:04+00:00'
 mode1:
   allowed_aggregates:
-    - COUNT
-    - SUM
-    - AVG
-    - MIN
-    - MAX
-  # MIN/MAX on date or identifier columns are rejected (individual-date / ID leak).
+  - COUNT
+  - SUM
+  - AVG
+  - MIN
+  - MAX
   date_trunc_units:
-    - year
-    - quarter
-    - month
-    - week
+  - year
+  - quarter
+  - month
+  - week
   reject_select_star: true
   reject_ungrouped_rows: true
   reject_limit_on_ungrouped: true
@@ -313,7 +1116,6 @@ mode1:
   reject_entity_filters: true
   reject_identifier_filters: true
   single_table_only: true
-
 mode2:
   max_rows: 200
   date_shift_min_days: 15

@@ -7,6 +7,7 @@ from pathlib import Path
 import yaml
 
 from privacy_gateway.errors import PolicyViolation
+from privacy_gateway.policy.classification import ensure_classifications
 from privacy_gateway.policy.models import DeniedObject, PolicyDocument, TablePolicy
 
 
@@ -19,7 +20,10 @@ def _norm(value: str | None) -> str:
 class Policy:
     def __init__(self, document: PolicyDocument) -> None:
         self.document = document
-        self._tables = { _norm(name): table for name, table in document.allowed_tables.items() }
+        self.reindex()
+
+    def reindex(self) -> None:
+        self._tables = {_norm(name): table for name, table in self.document.allowed_tables.items()}
 
     @property
     def default_k(self) -> int:
@@ -86,7 +90,17 @@ class Policy:
         return self.resolve_table(None, None, name)
 
 
+def normalize_document(document: PolicyDocument) -> PolicyDocument:
+    for table in document.allowed_tables.values():
+        ensure_classifications(table)
+    return document
+
+
 def load_policy(path: str | Path) -> Policy:
     raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     document = PolicyDocument.model_validate(raw)
-    return Policy(document)
+    return Policy(normalize_document(document))
+
+
+def policy_from_document(document: PolicyDocument) -> Policy:
+    return Policy(normalize_document(document))
