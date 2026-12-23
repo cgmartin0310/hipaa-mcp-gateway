@@ -54,6 +54,8 @@ def tokenize_rows(
     *,
     session_id: str | None,
     as_of: date | None = None,
+    shift_min_days: int = 15,
+    shift_max_days: int = 60,
 ) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
     session = session_id or new_session_id()
     session_key = derive_session_key(master_key, session)
@@ -66,18 +68,23 @@ def tokenize_rows(
     reverse: dict[str, dict[str, str]] = payload.setdefault("reverse", {})
     offsets: dict[str, int] = payload.setdefault("offsets", {})
     today = as_of or date.today()
-    rules_min = 15
-    rules_max = 60
+    rules_min = shift_min_days
+    rules_max = shift_max_days
 
     identifiers = {c.lower() for c in table.direct_identifiers}
     date_cols = {c.lower() for c in table.date_columns}
     entity_map = {k.lower(): v for k, v in table.entity_id_columns.items()}
-    entity_key = (table.entity_key or "PatientId").lower()
+    if not table.entity_key:
+        raise ValueError(f"PHI table {table.table} is missing entity_key in the policy.")
 
     output: list[dict[str, Any]] = []
     for row in rows:
         normalized = {k.strip('"'): v for k, v in row.items()}
-        patient_id = str(normalized.get(table.entity_key or "PatientId") or "")
+        patient_id = str(
+            normalized.get(table.entity_key)
+            or next((normalized[k] for k in normalized if k.lower() == table.entity_key.lower()), "")
+            or ""
+        )
         if patient_id and patient_id not in offsets:
             offsets[patient_id] = patient_date_offset(session_key, patient_id, rules_min, rules_max)
         offset = offsets.get(patient_id, 0)
@@ -127,6 +134,8 @@ def tokenize_rows(
     payload["reverse"] = reverse
     payload["offsets"] = offsets
     payload["table"] = table.table
+    payload["date_columns"] = list(table.date_columns)
+    payload["direct_identifiers"] = list(table.direct_identifiers)
     payload["last_rows"] = output
     vault.put(session, payload)
     return session, output, payload
@@ -167,23 +176,18 @@ def decode_payload(
                     item[key] = value
             # Unshift dates first, then restore original identity values.
             if offset:
-                date_keys = {
-                    "dateofbirth",
-                    "apptdate",
-                    "dateofservice",
-                    "paiddate",
-                    "denialdate",
-                    "createddate",
-                    "referraldate",
-                    "addeddate",
-                }
+                date_keys = {c.lower() for c in payload.get("date_columns", [])}
                 for key, value in list(item.items()):
                     parsed = _parse_date(value)
-                    if parsed and (key.lower().endswith("date") or key.lower() in date_keys):
+                    if parsed and key.lower() in date_keys:
                         item[key] = (parsed - timedelta(days=offset)).isoformat()
             if identity:
+                # Restore only stripped direct identifiers. Entity IDs and dates
+                # must come from the row's own tokens, not the last row for that entity.
+                allowed = {c.lower() for c in payload.get("direct_identifiers", [])}
                 for ident_key, ident_val in identity.items():
-                    item[ident_key] = ident_val
+                    if ident_key.lower() in allowed:
+                        item[ident_key] = ident_val
             decoded_rows.append(item)
 
     decoded_text = text

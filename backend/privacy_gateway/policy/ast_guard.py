@@ -80,7 +80,7 @@ _SAFE_FILTER_FUNCS = {
 }
 
 
-def normalize_dialect(dialect: str | None, default: str = "snowflake") -> str:
+def normalize_dialect(dialect: str | None, default: str = "postgres") -> str:
     value = (dialect or default).strip().lower()
     if value in {"postgresql", "psql"}:
         return "postgres"
@@ -579,7 +579,9 @@ class SqlGuard:
     def _inject_k(
         self, statement: exp.Select, table: TablePolicy, k: int
     ) -> tuple[exp.Select, str]:
-        entity = table.entity_key or "PatientId"
+        if not table.entity_key:
+            raise PolicyViolation(f"PHI table {table.table} is missing entity_key in the policy.")
+        entity = table.entity_key
         hidden = "_gateway_k_count"
         clone = statement.copy()
 

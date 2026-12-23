@@ -1,21 +1,27 @@
 from __future__ import annotations
 
-from privacy_gateway.adapters.duckdb_adapter import DuckDBAdapter
 from privacy_gateway.adapters.postgres import PostgresAdapter
-from privacy_gateway.adapters.snowflake import SnowflakeAdapter
 from privacy_gateway.errors import GatewayError
+from privacy_gateway.policy.loader import Policy
 from privacy_gateway.settings import Settings
 
 
-def create_adapter(settings: Settings):
+def create_adapter(settings: Settings, policy: Policy | None = None):
     kind = settings.database_adapter.lower()
-    if kind == "duckdb":
-        return DuckDBAdapter(str(settings.resolve_path(settings.duckdb_path)))
     if kind == "postgres":
+        catalog = policy.document.catalog.database if policy else None
+        relations = []
+        if policy:
+            relations = [
+                (table.schema_name, table.table) for table in policy.document.allowed_tables.values()
+            ]
         return PostgresAdapter(
             settings.postgres_dsn,
             statement_timeout_ms=settings.postgres_statement_timeout_ms,
+            catalog_database=catalog,
+            quoted_relations=relations,
         )
-    if kind == "snowflake":
-        return SnowflakeAdapter(settings)
-    raise GatewayError("CONFIG_ERROR", f"Unknown DATABASE_ADAPTER '{settings.database_adapter}'")
+    raise GatewayError(
+        "CONFIG_ERROR",
+        f"Unsupported DATABASE_ADAPTER '{settings.database_adapter}'. This build uses postgres.",
+    )

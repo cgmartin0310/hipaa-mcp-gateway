@@ -14,11 +14,20 @@ class PostgresAdapter:
     dialect = "postgres"
     name = "postgres"
 
-    def __init__(self, dsn: str, *, statement_timeout_ms: int = 15000) -> None:
+    def __init__(
+        self,
+        dsn: str,
+        *,
+        statement_timeout_ms: int = 15000,
+        catalog_database: str | None = None,
+        quoted_relations: list[tuple[str, str]] | None = None,
+    ) -> None:
         if not dsn:
             raise GatewayError("CONFIG_ERROR", "POSTGRES_DSN is required for the postgres adapter")
         self.dsn = dsn
         self.statement_timeout_ms = statement_timeout_ms
+        self.catalog_database = catalog_database
+        self.quoted_relations = quoted_relations or []
 
     def _connect(self) -> psycopg.Connection:
         conn = psycopg.connect(self.dsn, row_factory=dict_row, autocommit=True)
@@ -31,7 +40,8 @@ class PostgresAdapter:
         return conn
 
     def execute(self, sql: str) -> tuple[list[str], list[dict[str, Any]]]:
-        rewritten = rewrite_three_part_names(sql)
+        rewritten = rewrite_catalog_prefix(sql, self.catalog_database)
+        rewritten = quote_policy_relations(rewritten, self.quoted_relations)
         with self._connect() as conn:
             with conn.cursor() as cur:
                 cur.execute("SHOW default_transaction_read_only")
@@ -58,10 +68,27 @@ class PostgresAdapter:
         return None
 
 
-def rewrite_three_part_names(sql: str) -> str:
-    """Map BOOMREPORTING.PREP.TABLE to PREP.TABLE for a boomreporting database."""
-    return (
-        sql.replace("BOOMREPORTING.PREP.", "PREP.")
-        .replace("boomreporting.prep.", "prep.")
-        .replace('"BOOMREPORTING"."PREP".', '"PREP".')
-    )
+def quote_policy_relations(sql: str, relations: list[tuple[str, str]]) -> str:
+    """Quote schema.table pairs so Postgres preserves policy identifier case."""
+    import re
+
+    rewritten = sql
+    for schema, table in relations:
+        pattern = re.compile(
+            rf'(?<!")\b{re.escape(schema)}\.{re.escape(table)}\b(?!")',
+            re.IGNORECASE,
+        )
+        rewritten = pattern.sub(f'"{schema}"."{table}"', rewritten)
+    return rewritten
+
+
+def rewrite_catalog_prefix(sql: str, catalog_database: str | None) -> str:
+    """Drop the policy catalog database prefix so Postgres sees schema.table."""
+    if not catalog_database:
+        return sql
+    names = {catalog_database, catalog_database.lower(), catalog_database.upper()}
+    rewritten = sql
+    for name in names:
+        rewritten = rewritten.replace(f'"{name}".', "")
+        rewritten = rewritten.replace(f"{name}.", "")
+    return rewritten

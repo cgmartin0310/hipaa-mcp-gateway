@@ -44,7 +44,7 @@ def list_allowed_schemas() -> dict[str, Any]:
 
 
 @mcp.tool()
-def query_aggregate(sql: str, dialect: str = "snowflake") -> dict[str, Any]:
+def query_aggregate(sql: str, dialect: str = "postgres") -> dict[str, Any]:
     """Mode 1: run an approved aggregate SELECT. PHI tables are k-anonymized."""
     try:
         return _svc().query_aggregate(sql, dialect=dialect, actor="mcp")
@@ -53,7 +53,7 @@ def query_aggregate(sql: str, dialect: str = "snowflake") -> dict[str, Any]:
 
 
 @mcp.tool()
-def query_tokenized(sql: str, dialect: str = "snowflake", session_id: str | None = None) -> dict[str, Any]:
+def query_tokenized(sql: str, dialect: str = "postgres", session_id: str | None = None) -> dict[str, Any]:
     """Mode 2: run a row-level operational SELECT and return tokenized rows plus session_id."""
     try:
         return _svc().query_tokenized(sql, dialect=dialect, session_id=session_id, actor="mcp")
@@ -61,7 +61,7 @@ def query_tokenized(sql: str, dialect: str = "snowflake", session_id: str | None
         return _error(exc)
 
 
-@mcp.resource("policy://boomreporting")
+@mcp.resource("policy://active")
 def policy_resource() -> str:
     """Fail-closed allowlist summary."""
     return json.dumps(_svc().list_schemas(), indent=2)

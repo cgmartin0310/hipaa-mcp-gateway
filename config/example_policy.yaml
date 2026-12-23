@@ -1,36 +1,37 @@
-# Fail-closed schema policy for the Boom reporting test bed.
-# Snowflake: account UF96278, Azure East US 2, Standard Edition.
-# Any table not listed under allowed_tables is denied.
-# Direct identifiers never leave Mode 1; Mode 2 tokenizes them inside the HIPAA boundary.
+# EXAMPLE configuration only. Copy this file outside the repository and point
+# POLICY_PATH at your private policy. Any table not listed under allowed_tables
+# is denied. Direct identifiers never leave Mode 1; Mode 2 tokenizes them
+# inside the HIPAA boundary.
 
 version: 1
-name: boomreporting
-dialect_default: snowflake
+name: example_clinic
+example: true
+dialect_default: postgres
 default_k: 5
 quoted_identifiers: true
 
 catalog:
-  database: BOOMREPORTING
+  database: CLINIC_DW
   schema: PREP
 
 # Explicit deny — evaluated before the allowlist. Fail closed.
 denied_objects:
-  - database: BOOMREPORTING
-    schema: PUBLIC
+  - database: CLINIC_DW
+    schema: HR
     table: EMPLOYEES
     reason: Contains SSNs and workforce identifiers; never expose to agents.
-  - database: NEMSIS
+  - database: EXTERNAL_RECORDS
     schema: "*"
     table: "*"
-    reason: NEMSIS.PREP and all NEMSIS objects are out of scope.
-  - database: BOOMREPORTING
+    reason: EXTERNAL_RECORDS.PREP and all EXTERNAL_RECORDS objects are out of scope.
+  - database: CLINIC_DW
     schema: PREP
-    table: AOT_CST_LEGACY_APPOINTMENTS
+    table: LEGACY_APPOINTMENTS
     reason: Legacy appointment extract is not approved for agent access.
 
 allowed_tables:
   APPOINTMENT:
-    database: BOOMREPORTING
+    database: CLINIC_DW
     schema: PREP
     table: APPOINTMENT
     phi: true
@@ -99,7 +100,7 @@ allowed_tables:
       - PayerType
 
   PATIENT:
-    database: BOOMREPORTING
+    database: CLINIC_DW
     schema: PREP
     table: PATIENT
     phi: true
@@ -150,7 +151,7 @@ allowed_tables:
       - CreatedDate
 
   REFERRAL:
-    database: BOOMREPORTING
+    database: CLINIC_DW
     schema: PREP
     table: REFERRAL
     phi: true
@@ -196,7 +197,7 @@ allowed_tables:
       - DaysWaiting
 
   WAITLIST:
-    database: BOOMREPORTING
+    database: CLINIC_DW
     schema: PREP
     table: WAITLIST
     phi: true
@@ -240,7 +241,7 @@ allowed_tables:
       - Status
 
   UTILIZATION:
-    database: BOOMREPORTING
+    database: CLINIC_DW
     schema: PREP
     table: UTILIZATION
     phi: false
@@ -257,7 +258,7 @@ allowed_tables:
       - ServiceType
 
   OPENSLOTS:
-    database: BOOMREPORTING
+    database: CLINIC_DW
     schema: PREP
     table: OPENSLOTS
     phi: false
@@ -274,7 +275,7 @@ allowed_tables:
       - ServiceType
 
   RATES:
-    database: BOOMREPORTING
+    database: CLINIC_DW
     schema: PREP
     table: RATES
     phi: false

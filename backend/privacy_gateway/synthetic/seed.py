@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
-from pathlib import Path
 from typing import Any
 
 # Clearly fictional names, 555 phones, example.test emails, invented IDs.
@@ -16,13 +15,13 @@ FIRST_NAMES = [
 ]
 LAST_NAMES = [
     "Quill", "Hale", "Pines", "North", "Ellis", "Brook", "Vale", "Hart",
-    "Cole", "West", "Lane", "Frost", "Reed", "Shaw", "Blair", "Keene",
+    "Cole", "West", "Lane", "Frost", "Reed", "Shaw", "Hollis", "Keene",
 ]
 
-CLINICS = ["CLN-NORTH", "CLN-EAST", "CLN-WEST"]
+CLINICS = ["Clinic North", "Clinic South", "Riverview"]
 SERVICES = ["SLP", "OT", "PT", "FEEDING"]
 STATUSES = ["Completed", "Cancelled", "NoShow", "Scheduled"]
-PAYERS = ["Medicaid", "Commercial", "CHIP"]
+PAYERS = ["Northwind Health", "HarborCare Plan", "Summit Medicaid"]
 DENIALS = [None, None, None, "AuthMissing", "Coding", "Eligibility"]
 
 
@@ -53,8 +52,8 @@ def generate_rows(as_of: date | None = None) -> dict[str, list[dict[str, Any]]]:
                 "Email": f"{first.lower()}.{last.lower()}{i}@example.test",
                 "Address": f"{100 + i} Synthetic Oak Ave",
                 "City": "Exampleville",
-                "State": "TX",
-                "Zip": f"750{i:02d}",
+                "State": "EX",
+                "Zip": f"000{i:02d}",
                 "Gender": "F" if i % 2 == 0 else "M",
                 "ClinicId": clinic,
                 "InsuranceType": PAYERS[i % len(PAYERS)],
@@ -200,7 +199,7 @@ def generate_rows(as_of: date | None = None) -> dict[str, list[dict[str, Any]]]:
         "OPENSLOTS": openslots,
         "RATES": rates,
         "EMPLOYEES": employees,
-        "AOT_CST_LEGACY_APPOINTMENTS": legacy,
+        "LEGACY_APPOINTMENTS": legacy,
     }
 
 
@@ -316,7 +315,7 @@ TABLE_DDL = {
             "SSN" VARCHAR
         )
     ''',
-    "AOT_CST_LEGACY_APPOINTMENTS": '''
+    "LEGACY_APPOINTMENTS": '''
         CREATE TABLE {fq} (
             "AppointmentId" VARCHAR,
             "PatientId" VARCHAR,
@@ -337,52 +336,16 @@ def _insert_sql(fq: str, rows: list[dict[str, Any]]) -> tuple[str, list[list[Any
     return sql, values
 
 
-def seed_duckdb(path: str | Path, *, as_of: date | None = None) -> None:
-    import duckdb
-
-    db_path = Path(path)
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    if db_path.exists():
-        db_path.unlink()
-    catalog_path = db_path.with_suffix(".catalog.duckdb")
-    if catalog_path.exists():
-        catalog_path.unlink()
-    con = duckdb.connect(str(db_path))
-    try:
-        con.execute(f"ATTACH '{catalog_path.as_posix()}' AS BOOMREPORTING")
-        con.execute("CREATE SCHEMA BOOMREPORTING.PREP")
-        con.execute("CREATE SCHEMA BOOMREPORTING.PUBLIC")
-        rows = generate_rows(as_of)
-        for table, ddl in TABLE_DDL.items():
-            schema = "PUBLIC" if table == "EMPLOYEES" else "PREP"
-            fq = f'BOOMREPORTING.{schema}."{table}"' if table != table.upper() else f"BOOMREPORTING.{schema}.{table}"
-            fq = f"BOOMREPORTING.{schema}.{table}"
-            con.execute(ddl.format(fq=fq))
-            sql, values = _insert_sql(fq, rows[table])
-            if sql:
-                con.executemany(sql, values)
-        # NEMSIS decoy catalog
-        nemsis_path = db_path.with_suffix(".nemsis.duckdb")
-        if nemsis_path.exists():
-            nemsis_path.unlink()
-        con.execute(f"ATTACH '{nemsis_path.as_posix()}' AS NEMSIS")
-        con.execute("CREATE SCHEMA NEMSIS.PREP")
-        con.execute('CREATE TABLE NEMSIS.PREP.EVENTS ("EventId" VARCHAR, "PatientName" VARCHAR)')
-        con.execute("INSERT INTO NEMSIS.PREP.EVENTS VALUES ('EVT-1', 'Synthetic Decoy')")
-    finally:
-        con.close()
-
-
 def seed_postgres_sql() -> str:
-    """Return idempotent Postgres DDL/DML for docker init. Synthetic only."""
+    """Return idempotent Postgres DDL/DML for the example policy fixture. Synthetic only."""
     rows = generate_rows()
     statements = [
-        "CREATE SCHEMA IF NOT EXISTS prep;",
-        "CREATE SCHEMA IF NOT EXISTS public;",
+        'CREATE SCHEMA IF NOT EXISTS "PREP";',
+        'CREATE SCHEMA IF NOT EXISTS "HR";',
     ]
     pg_ddl = {
         "PATIENT": '''
-            CREATE TABLE IF NOT EXISTS prep."PATIENT" (
+            CREATE TABLE IF NOT EXISTS "PREP"."PATIENT" (
                 "PatientId" TEXT, "PatientFirstName" TEXT, "PatientLastName" TEXT,
                 "DateOfBirth" DATE, "Phone" TEXT, "Email" TEXT, "Address" TEXT,
                 "City" TEXT, "State" TEXT, "Zip" TEXT, "Gender" TEXT,
@@ -390,7 +353,7 @@ def seed_postgres_sql() -> str:
             );
         ''',
         "APPOINTMENT": '''
-            CREATE TABLE IF NOT EXISTS prep."APPOINTMENT" (
+            CREATE TABLE IF NOT EXISTS "PREP"."APPOINTMENT" (
                 "AppointmentId" TEXT, "PatientId" TEXT, "PatientFirstName" TEXT,
                 "PatientLastName" TEXT, "DateOfBirth" DATE, "ApptDate" DATE,
                 "DateOfService" DATE, "ApptTime" TEXT, "Status" TEXT,
@@ -401,7 +364,7 @@ def seed_postgres_sql() -> str:
             );
         ''',
         "REFERRAL": '''
-            CREATE TABLE IF NOT EXISTS prep."REFERRAL" (
+            CREATE TABLE IF NOT EXISTS "PREP"."REFERRAL" (
                 "ReferralId" TEXT, "PatientId" TEXT, "PatientFirstName" TEXT,
                 "PatientLastName" TEXT, "DateOfBirth" DATE, "Phone" TEXT,
                 "ReferralDate" DATE, "ReferringProvider" TEXT, "Status" TEXT,
@@ -409,7 +372,7 @@ def seed_postgres_sql() -> str:
             );
         ''',
         "WAITLIST": '''
-            CREATE TABLE IF NOT EXISTS prep."WAITLIST" (
+            CREATE TABLE IF NOT EXISTS "PREP"."WAITLIST" (
                 "WaitlistId" TEXT, "PatientId" TEXT, "PatientFirstName" TEXT,
                 "PatientLastName" TEXT, "DateOfBirth" DATE, "Phone" TEXT,
                 "AddedDate" DATE, "Priority" TEXT, "ClinicId" TEXT,
@@ -417,38 +380,38 @@ def seed_postgres_sql() -> str:
             );
         ''',
         "UTILIZATION": '''
-            CREATE TABLE IF NOT EXISTS prep."UTILIZATION" (
+            CREATE TABLE IF NOT EXISTS "PREP"."UTILIZATION" (
                 "ClinicId" TEXT, "WeekStart" DATE, "ScheduledHours" DOUBLE PRECISION,
                 "AvailableHours" DOUBLE PRECISION, "UtilizationRate" DOUBLE PRECISION,
                 "TherapistCount" INTEGER, "ServiceType" TEXT
             );
         ''',
         "OPENSLOTS": '''
-            CREATE TABLE IF NOT EXISTS prep."OPENSLOTS" (
+            CREATE TABLE IF NOT EXISTS "PREP"."OPENSLOTS" (
                 "SlotId" TEXT, "ClinicId" TEXT, "SlotDate" DATE, "StartTime" TEXT,
                 "DurationMinutes" INTEGER, "TherapistId" TEXT, "ServiceType" TEXT
             );
         ''',
         "RATES": '''
-            CREATE TABLE IF NOT EXISTS prep."RATES" (
+            CREATE TABLE IF NOT EXISTS "PREP"."RATES" (
                 "RateId" TEXT, "ServiceType" TEXT, "PayerType" TEXT,
                 "UnitRate" DOUBLE PRECISION, "EffectiveDate" DATE, "ClinicId" TEXT
             );
         ''',
         "EMPLOYEES": '''
-            CREATE TABLE IF NOT EXISTS public."EMPLOYEES" (
+            CREATE TABLE IF NOT EXISTS "HR"."EMPLOYEES" (
                 "EmployeeId" TEXT, "EmployeeName" TEXT, "SSN" TEXT
             );
         ''',
-        "AOT_CST_LEGACY_APPOINTMENTS": '''
-            CREATE TABLE IF NOT EXISTS prep."AOT_CST_LEGACY_APPOINTMENTS" (
+        "LEGACY_APPOINTMENTS": '''
+            CREATE TABLE IF NOT EXISTS "PREP"."LEGACY_APPOINTMENTS" (
                 "AppointmentId" TEXT, "PatientId" TEXT, "ApptDate" DATE
             );
         ''',
     }
     statements.extend(pg_ddl.values())
     for table, table_rows in rows.items():
-        schema = "public" if table == "EMPLOYEES" else "prep"
+        schema = '"HR"' if table == "EMPLOYEES" else '"PREP"'
         fq = f'{schema}."{table}"'
         statements.append(f"TRUNCATE {fq};")
         if not table_rows:

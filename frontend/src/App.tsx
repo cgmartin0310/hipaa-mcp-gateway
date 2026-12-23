@@ -3,13 +3,43 @@ import { api, clearSession, getToken, getUsername, login, type Json } from './ap
 
 type View = 'overview' | 'decode' | 'playground' | 'audit'
 
-const SAMPLE_MODE1 = `SELECT "Status", COUNT(*) AS n
-FROM BOOMREPORTING.PREP.APPOINTMENT
-GROUP BY "Status"`
+type PolicyTable = {
+  database: string
+  schema: string
+  table: string
+  phi: boolean
+  mode1: boolean
+  mode2: boolean
+  passthrough?: boolean
+  columns: string[]
+  groupable_columns?: string[]
+  direct_identifiers?: string[]
+  entity_id_columns?: Record<string, string>
+  date_columns?: string[]
+}
 
-const SAMPLE_MODE2 = `SELECT "AppointmentId", "PatientId", "DateOfService", "Status", "PaidDate", "DenialReason"
-FROM BOOMREPORTING.PREP.APPOINTMENT
-WHERE "Status" = 'Completed'`
+function quoteIdent(name: string, quoted: boolean) {
+  return quoted ? `"${name}"` : name
+}
+
+function qualifiedName(table: PolicyTable, quoted: boolean) {
+  return [table.database, table.schema, table.table].map((part) => quoteIdent(part, quoted)).join('.')
+}
+
+function sampleMode1(table: PolicyTable, quoted: boolean) {
+  const group = table.groupable_columns?.[0] || table.columns.find((col) => !(table.direct_identifiers || []).includes(col) && col !== table.columns[0])
+  const groupSql = group ? quoteIdent(group, quoted) : null
+  const from = qualifiedName(table, quoted)
+  if (!groupSql) return `SELECT COUNT(*) AS n\nFROM ${from}`
+  return `SELECT ${groupSql}, COUNT(*) AS n\nFROM ${from}\nGROUP BY ${groupSql}`
+}
+
+function sampleMode2(table: PolicyTable, quoted: boolean) {
+  const hidden = new Set(table.direct_identifiers || [])
+  const cols = table.columns.filter((col) => !hidden.has(col)).slice(0, 6)
+  const select = (cols.length ? cols : table.columns).map((col) => quoteIdent(col, quoted)).join(', ')
+  return `SELECT ${select}\nFROM ${qualifiedName(table, quoted)}`
+}
 
 function asRows(value: unknown): Json[] {
   return Array.isArray(value) ? (value as Json[]) : []
@@ -113,10 +143,12 @@ export default function App() {
   const [paste, setPaste] = useState('')
   const [decoded, setDecoded] = useState<Json | null>(null)
 
-  const [dialect, setDialect] = useState('duckdb')
+  const [dialect, setDialect] = useState('postgres')
   const [mode, setMode] = useState<'mode1' | 'mode2'>('mode1')
-  const [sql, setSql] = useState(SAMPLE_MODE1)
+  const [sql, setSql] = useState('')
   const [playResult, setPlayResult] = useState<Json | null>(null)
+  const [schema, setSchema] = useState<Json | null>(null)
+  const [tokenHint, setTokenHint] = useState('policy tokens')
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
@@ -126,11 +158,24 @@ export default function App() {
   async function refresh() {
     setError('')
     try {
-      const [kpiData, sessionData, auditData] = await Promise.all([api.kpis(), api.sessions(), api.audit()])
+      const [kpiData, sessionData, auditData, schemaData] = await Promise.all([
+        api.kpis(),
+        api.sessions(),
+        api.audit(),
+        api.schemas(),
+      ])
       setKpis(kpiData)
       setSessions(sessionData.sessions)
       setAudit(auditData.events)
       setChainValid(auditData.chain_valid)
+      setSchema(schemaData)
+      const prefixes = Array.isArray(schemaData.token_prefixes) ? schemaData.token_prefixes.map(String) : []
+      setTokenHint(prefixes.length ? prefixes.map((prefix) => `${prefix}_`).join(' / ') : 'policy tokens')
+      const tables = Array.isArray(schemaData.tables) ? (schemaData.tables as PolicyTable[]) : []
+      const quoted = schemaData.quoted_identifiers !== false
+      const mode1Table = tables.find((table) => table.phi && table.mode1)
+      if (!sql && mode1Table) setSql(sampleMode1(mode1Table, quoted))
+      if (typeof schemaData.dialect_default === 'string') setDialect(schemaData.dialect_default)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load')
       if (String(err).includes('401') || String(err).includes('Login')) {
@@ -180,8 +225,8 @@ export default function App() {
   }
 
   const titles: Record<View, { title: string; subtitle: string }> = {
-    overview: { title: 'Control plane', subtitle: 'Synthetic Boom reporting bed · fail-closed policy' },
-    decode: { title: 'Human decode', subtitle: 'Rehydrate PAT_ / APT_ tokens for authorized staff' },
+    overview: { title: 'Control plane', subtitle: 'Policy-driven warehouse access · fail-closed allowlist' },
+    decode: { title: 'Human decode', subtitle: `Rehydrate ${tokenHint} tokens for authorized staff` },
     playground: { title: 'Query playground', subtitle: 'Exercise Mode 1 aggregates and Mode 2 tokenization' },
     audit: { title: 'Immutable audit', subtitle: 'Append-only hash chain · no raw PHI in log text' },
   }
@@ -272,7 +317,7 @@ export default function App() {
                 <input value={sessionId} onChange={(e) => setSessionId(e.target.value)} placeholder="sess_…" />
               </div>
               <div>
-                <label>Paste agent output containing PAT_ / APT_ tokens</label>
+                <label>Paste agent output containing {tokenHint} tokens</label>
                 <textarea value={paste} onChange={(e) => setPaste(e.target.value)} />
               </div>
               <div className="row">
@@ -336,16 +381,18 @@ export default function App() {
                 <select value={mode} onChange={(e) => {
                   const next = e.target.value as 'mode1' | 'mode2'
                   setMode(next)
-                  setSql(next === 'mode1' ? SAMPLE_MODE1 : SAMPLE_MODE2)
+                  const tables = Array.isArray(schema?.tables) ? (schema?.tables as PolicyTable[]) : []
+                  const quoted = schema?.quoted_identifiers !== false
+                  const table = tables.find((item) => item.phi && (next === 'mode1' ? item.mode1 : item.mode2))
+                  if (table) setSql(next === 'mode1' ? sampleMode1(table, quoted) : sampleMode2(table, quoted))
                 }}>
                   <option value="mode1">Mode 1 · aggregate</option>
                   <option value="mode2">Mode 2 · tokenized</option>
                 </select>
                 <select value={dialect} onChange={(e) => setDialect(e.target.value)}>
-                  <option value="snowflake">snowflake</option>
                   <option value="postgres">postgres</option>
                   <option value="tsql">tsql</option>
-                  <option value="duckdb">duckdb</option>
+                  <option value="snowflake">snowflake</option>
                 </select>
               </div>
               <textarea value={sql} onChange={(e) => setSql(e.target.value)} />

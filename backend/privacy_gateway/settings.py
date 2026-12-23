@@ -5,7 +5,6 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -32,33 +31,21 @@ class Settings(BaseSettings):
     decode_ui_jwt_secret: str = "local-dev-jwt-secret-change-me"
 
     vault_master_key: str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-    vault_backend: str = "sqlite"
+    vault_backend: str = "postgres"
     vault_sqlite_path: str = "./data/vault.sqlite"
-    vault_postgres_dsn: str = ""
+    vault_postgres_dsn: str = "postgresql://gateway:gateway@localhost:5432/gateway_vault"
     vault_redis_url: str = ""
     vault_ttl_hours: int = 24
 
     audit_sqlite_path: str = "./data/audit.sqlite"
 
-    policy_path: str = str(_repo_root() / "config" / "boomreporting.yaml")
+    policy_path: str = str(_repo_root() / "config" / "example_policy.yaml")
     default_k: int = 5
     mode2_max_rows: int = 200
 
-    database_adapter: str = "duckdb"
-    duckdb_path: str = "./data/synthetic_boom.duckdb"
-
-    postgres_dsn: str = ""
+    database_adapter: str = "postgres"
+    postgres_dsn: str = "postgresql://gateway:gateway@localhost:5432/clinic_dw"
     postgres_statement_timeout_ms: int = 15000
-
-    snowflake_account: str = "UF96278"
-    snowflake_user: str = "BOT_ANALYST_SVC"
-    snowflake_password: str = ""
-    snowflake_private_key_path: str = ""
-    snowflake_role: str = "BOT_ANALYST_SVC"
-    snowflake_warehouse: str = "BOT_ANALYST_WH"
-    snowflake_database: str = "BOOMREPORTING"
-    snowflake_schema: str = "PREP"
-    snowflake_region: str = "azure-eastus2"
 
     mcp_allowed_hosts: str = "localhost:*,127.0.0.1:*"
     mcp_allowed_origins: str = "http://localhost:*,http://127.0.0.1:*"

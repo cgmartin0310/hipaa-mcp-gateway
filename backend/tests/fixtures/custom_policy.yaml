@@ -1,0 +1,61 @@
+# Custom policy used only by the agnostic-schema test. Not the example warehouse.
+version: 1
+name: custom_care
+dialect_default: postgres
+default_k: 3
+quoted_identifiers: true
+
+catalog:
+  database: clinic_dw
+  schema: CareOps
+
+denied_objects:
+  - database: clinic_dw
+    schema: CareOps
+    table: SecretLedger
+    reason: Custom deny object for the agnostic test.
+
+allowed_tables:
+  VisitLedger:
+    database: clinic_dw
+    schema: CareOps
+    table: VisitLedger
+    phi: true
+    mode1: true
+    mode2: true
+    k: 3
+    entity_key: MemberKey
+    token_prefix: VIS
+    row_id: VisitKey
+    date_columns:
+      - ServiceDay
+    relative_intervals:
+      days_since_service:
+        from: ServiceDay
+        to: today
+    direct_identifiers:
+      - MemberName
+    entity_id_columns:
+      MemberKey: MEM
+      VisitKey: VIS
+    groupable_columns:
+      - VisitStatus
+    measure_columns:
+      - Units
+    columns:
+      - VisitKey
+      - MemberKey
+      - MemberName
+      - ServiceDay
+      - VisitStatus
+      - Units
+
+mode1:
+  allowed_aggregates: [COUNT, SUM, AVG, MIN, MAX]
+  date_trunc_units: [year, quarter, month, week]
+
+mode2:
+  max_rows: 50
+  date_shift_min_days: 10
+  date_shift_max_days: 20
+  strip_direct_identifiers: true
