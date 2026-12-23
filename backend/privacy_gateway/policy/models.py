@@ -39,6 +39,7 @@ class ColumnClassification(BaseModel):
     reviewed_at: str | None = None
     notes: str | None = None
     sql_type: str | None = None
+    attach_on_human_decode: bool = False
 
     @field_validator("safe_harbor")
     @classmethod
@@ -103,6 +104,7 @@ class TablePolicy(BaseModel):
     measure_columns: list[str] = Field(default_factory=list)
     columns: list[str] = Field(default_factory=list)
     column_classifications: dict[str, ColumnClassification] = Field(default_factory=dict)
+    human_enrichment_source: str | None = None
 
     model_config = {"populate_by_name": True}
 
@@ -193,6 +195,7 @@ class PolicyDocument(BaseModel):
                     "columns": table.columns,
                     "direct_identifiers": table.direct_identifiers,
                     "date_columns": table.date_columns,
+                    "human_enrichment_source": table.human_enrichment_source,
                     "column_classifications": {
                         name: item.model_dump()
                         for name, item in table.column_classifications.items()

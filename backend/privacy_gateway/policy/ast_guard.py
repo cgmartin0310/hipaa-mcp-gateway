@@ -119,6 +119,7 @@ class GuardResult:
     reason: str
     injected_k: bool = False
     hidden_k_alias: str | None = None
+    hidden_entity_key: str | None = None
     select_aliases: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
@@ -299,8 +300,12 @@ class SqlGuard:
             raise PolicyViolation("Joins are not allowed.")
         self._assert_columns_known(statement, table, allow_star=True)
         rewritten_select = self._rewrite_star_to_queryable(statement, table)
+        rewritten_select, hidden_entity = self._ensure_mode2_entity_key(rewritten_select, table)
         max_rows = self.policy.document.mode2.max_rows
         limited = self._cap_limit(rewritten_select, max_rows)
+        notes = ["Direct identifiers are stripped after execution."]
+        if hidden_entity:
+            notes.append("Entity key fetched inside the gateway for human decode enrichment.")
         return GuardResult(
             allowed=True,
             mode="mode2",
@@ -313,7 +318,8 @@ class SqlGuard:
             k=None,
             decision="allowed",
             reason="Mode 2 row-level query accepted; identifiers will be tokenized.",
-            notes=["Direct identifiers are stripped after execution."],
+            hidden_entity_key=hidden_entity,
+            notes=notes,
         )
 
     def _assert_passthrough_select(self, statement: exp.Select, table: TablePolicy) -> None:
@@ -658,6 +664,19 @@ class SqlGuard:
             else:
                 aliases.append(projection.sql())
         return aliases
+
+    def _ensure_mode2_entity_key(
+        self, statement: exp.Select, table: TablePolicy
+    ) -> tuple[exp.Select, str | None]:
+        if not table.entity_key:
+            return statement, None
+        selected = {alias.lower() for alias in self._select_aliases(statement)}
+        if table.entity_key.lower() in selected:
+            return statement, None
+        clone = statement.copy()
+        quoted = bool(self.policy.document.quoted_identifiers)
+        clone.append("expressions", exp.column(table.entity_key, quoted=quoted))
+        return clone, table.entity_key
 
     def _cap_limit(self, statement: exp.Select, max_rows: int) -> exp.Select:
         clone = statement.copy()

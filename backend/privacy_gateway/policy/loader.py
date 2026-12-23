@@ -98,8 +98,18 @@ class Policy:
 
 
 def normalize_document(document: PolicyDocument) -> PolicyDocument:
+    tables = {_norm(name): table for name, table in document.allowed_tables.items()}
     for table in document.allowed_tables.values():
         ensure_classifications(table)
+        source = (table.human_enrichment_source or "").strip()
+        if source:
+            if _norm(source) not in tables:
+                raise ValueError(
+                    f"Table {table.table} human_enrichment_source '{source}' is not an allowlisted table."
+                )
+            table.human_enrichment_source = tables[_norm(source)].table
+        else:
+            table.human_enrichment_source = None
     return document
 
 

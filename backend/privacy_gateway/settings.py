@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     gateway_host: str = "0.0.0.0"
     gateway_port: int = 8000
     gateway_public_url: str = "http://localhost:8000"
+    decode_ui_base_url: str = "http://localhost:8080"
     cors_origins: str = "http://localhost:5173,http://localhost:4173,http://localhost:8080"
 
     gateway_api_token: str = "local-dev-agent-token"

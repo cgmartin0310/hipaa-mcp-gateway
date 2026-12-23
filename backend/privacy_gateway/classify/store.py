@@ -86,6 +86,8 @@ class ClassificationStore:
         for key in ("hipaa", "action", "notes", "rationale", "risk_class"):
             if key in patch and patch[key] is not None:
                 data[key] = patch[key]
+        if "attach_on_human_decode" in patch and patch["attach_on_human_decode"] is not None:
+            data["attach_on_human_decode"] = bool(patch["attach_on_human_decode"])
         if "safe_harbor" in patch:
             value = patch["safe_harbor"]
             if value in {None, "", "none", "null"}:
@@ -238,6 +240,11 @@ class ClassificationStore:
                 "groupable_columns": table.groupable_columns,
                 "measure_columns": table.measure_columns,
                 "columns": table.columns,
+                **(
+                    {"human_enrichment_source": table.human_enrichment_source}
+                    if table.human_enrichment_source
+                    else {}
+                ),
                 "column_classifications": {
                     name: item.model_dump(exclude_none=True, exclude={"sql_type"})
                     for name, item in table.column_classifications.items()

@@ -57,6 +57,8 @@ def is_queryable(table: TablePolicy, column: str) -> bool:
         return column.lower() in table.column_set()
     if item.status != "approved":
         return False
+    if item.attach_on_human_decode:
+        return False
     return item.action != "block"
 
 
@@ -76,6 +78,11 @@ def query_block_reason(table: TablePolicy, column: str) -> str | None:
         return (
             f"Column '{column}' on {table.table} is blocked ({category}). "
             "Approve a safer handling action before querying it."
+        )
+    if item.attach_on_human_decode:
+        return (
+            f"Column '{column}' on {table.table} is human-only and cannot be queried by agents. "
+            "It is attached during audited human decode."
         )
     return None
 
@@ -269,4 +276,5 @@ def classification_public(column: str, item: ColumnClassification) -> dict[str, 
         "reviewed_at": item.reviewed_at,
         "notes": item.notes,
         "sql_type": item.sql_type,
+        "attach_on_human_decode": bool(item.attach_on_human_decode),
     }

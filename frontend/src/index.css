@@ -201,6 +201,19 @@ textarea { min-height: 140px; font-family: var(--mono); font-size: 12px; resize:
 
 .btn.ghost { background: transparent; }
 
+a.btn, a.btn:visited {
+  color: var(--text);
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+a.btn:hover { border-color: var(--accent); }
+
+a.decode-url, a.decode-url:visited {
+  color: var(--accent-2);
+  word-break: break-all;
+}
+
 .table-wrap { overflow: auto; max-height: 420px; max-width: 100%; width: 100%; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
@@ -345,6 +358,12 @@ pre.diff { max-height: 520px; overflow: auto; white-space: pre-wrap; }
   background: var(--bg-elev);
 }
 textarea.notes { min-height: 72px; }
+.badge.human-only { color: var(--accent-2); border-color: var(--accent-2); margin-left: 6px; }
+th.human-only, td.human-only { background: color-mix(in srgb, var(--accent-2) 10%, transparent); }
+.legend { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+pre.snippet { max-height: 360px; overflow: auto; white-space: pre-wrap; background: var(--bg-soft); padding: 12px; border-radius: 12px; }
+.decode-link { word-break: break-all; overflow-wrap: anywhere; }
+.decode-stack { display: flex; flex-direction: column; gap: 16px; }
 
 @media (max-width: 980px) {
   .app { grid-template-columns: 1fr; }

@@ -1,7 +1,7 @@
 def test_mode2_tokenizes_and_strips_identifiers(service):
     result = service.query_tokenized(
         '''
-        SELECT "AppointmentId", "PatientId", "PatientFirstName", "PatientLastName",
+        SELECT "AppointmentId", "PatientId",
                "DateOfService", "Status", "PaidDate", "DenialReason"
         FROM CLINIC_DW.PREP.APPOINTMENT
         WHERE "Status" = 'Completed'
@@ -32,7 +32,7 @@ def test_mode2_consistent_tokens_within_session(service):
 
 def test_mode2_decode_restores_identity(service):
     result = service.query_tokenized(
-        'SELECT "PatientId", "PatientFirstName", "CreatedDate" FROM CLINIC_DW.PREP.PATIENT',
+        'SELECT "PatientId", "CreatedDate" FROM CLINIC_DW.PREP.PATIENT',
         dialect="postgres",
     )
     token = result["rows"][0]["PatientId"]

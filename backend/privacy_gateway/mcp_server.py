@@ -54,7 +54,7 @@ def query_aggregate(sql: str, dialect: str = "postgres") -> dict[str, Any]:
 
 @mcp.tool()
 def query_tokenized(sql: str, dialect: str = "postgres", session_id: str | None = None) -> dict[str, Any]:
-    """Mode 2: run a row-level operational SELECT and return tokenized rows plus session_id."""
+    """Mode 2: run a row-level operational SELECT and return tokenized rows plus decode_session_id."""
     try:
         return _svc().query_tokenized(sql, dialect=dialect, session_id=session_id, actor="mcp")
     except Exception as exc:

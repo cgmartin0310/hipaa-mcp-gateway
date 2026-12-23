@@ -5,6 +5,8 @@
 # column_classifications is the Safe Harbor source of truth (45 CFR §164.514(b)(2)).
 # Derived date/identifier/group/measure lists are rebuilt from approved tags on load.
 # Legacy policies without column_classifications still load; listed columns are treated as approved.
+# attach_on_human_decode keeps a restricted column hidden from agents and re-fetches it
+# during audited human decode by entity_key. human_enrichment_source names the lookup table.
 
 version: 1
 name: example_clinic
@@ -38,6 +40,7 @@ allowed_tables:
     mode2: true
     k: 5
     entity_key: PatientId
+    human_enrichment_source: PATIENT
     token_prefix: APT
     row_id: AppointmentId
     date_columns:
@@ -126,6 +129,7 @@ allowed_tables:
         hipaa: true
         safe_harbor: 1
         action: strip
+        attach_on_human_decode: true
         status: approved
         confidence: 1.0
         source: human
@@ -137,6 +141,7 @@ allowed_tables:
         hipaa: true
         safe_harbor: 1
         action: strip
+        attach_on_human_decode: true
         status: approved
         confidence: 1.0
         source: human
@@ -148,6 +153,7 @@ allowed_tables:
         hipaa: true
         safe_harbor: 3
         action: strip
+        attach_on_human_decode: true
         status: approved
         confidence: 1.0
         source: human
@@ -366,6 +372,7 @@ allowed_tables:
         hipaa: true
         safe_harbor: 1
         action: strip
+        attach_on_human_decode: true
         status: approved
         confidence: 1.0
         source: human
@@ -377,6 +384,7 @@ allowed_tables:
         hipaa: true
         safe_harbor: 1
         action: strip
+        attach_on_human_decode: true
         status: approved
         confidence: 1.0
         source: human
@@ -388,6 +396,7 @@ allowed_tables:
         hipaa: true
         safe_harbor: 3
         action: strip
+        attach_on_human_decode: true
         status: approved
         confidence: 1.0
         source: human
@@ -399,6 +408,7 @@ allowed_tables:
         hipaa: true
         safe_harbor: 4
         action: strip
+        attach_on_human_decode: true
         status: approved
         confidence: 1.0
         source: human
@@ -514,6 +524,7 @@ allowed_tables:
     mode2: true
     k: 5
     entity_key: PatientId
+    human_enrichment_source: PATIENT
     token_prefix: REF
     row_id: ReferralId
     date_columns:
@@ -579,6 +590,7 @@ allowed_tables:
         hipaa: true
         safe_harbor: 1
         action: strip
+        attach_on_human_decode: true
         status: approved
         confidence: 1.0
         source: human
@@ -590,6 +602,7 @@ allowed_tables:
         hipaa: true
         safe_harbor: 1
         action: strip
+        attach_on_human_decode: true
         status: approved
         confidence: 1.0
         source: human
@@ -601,6 +614,7 @@ allowed_tables:
         hipaa: true
         safe_harbor: 3
         action: strip
+        attach_on_human_decode: true
         status: approved
         confidence: 1.0
         source: human
@@ -612,6 +626,7 @@ allowed_tables:
         hipaa: true
         safe_harbor: 4
         action: strip
+        attach_on_human_decode: true
         status: approved
         confidence: 1.0
         source: human
@@ -690,6 +705,7 @@ allowed_tables:
     mode2: true
     k: 5
     entity_key: PatientId
+    human_enrichment_source: PATIENT
     token_prefix: WLT
     row_id: WaitlistId
     date_columns:
@@ -753,6 +769,7 @@ allowed_tables:
         hipaa: true
         safe_harbor: 1
         action: strip
+        attach_on_human_decode: true
         status: approved
         confidence: 1.0
         source: human
@@ -764,6 +781,7 @@ allowed_tables:
         hipaa: true
         safe_harbor: 1
         action: strip
+        attach_on_human_decode: true
         status: approved
         confidence: 1.0
         source: human
@@ -775,6 +793,7 @@ allowed_tables:
         hipaa: true
         safe_harbor: 3
         action: strip
+        attach_on_human_decode: true
         status: approved
         confidence: 1.0
         source: human
@@ -786,6 +805,7 @@ allowed_tables:
         hipaa: true
         safe_harbor: 4
         action: strip
+        attach_on_human_decode: true
         status: approved
         confidence: 1.0
         source: human

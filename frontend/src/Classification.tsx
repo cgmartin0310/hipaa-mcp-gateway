@@ -25,6 +25,7 @@ type ColumnRow = {
   notes?: string | null
   sql_type?: string | null
   reviewed_by?: string | null
+  attach_on_human_decode?: boolean
 }
 
 type Tab = 'needs_review' | 'all' | 'phi' | 'approved'
@@ -241,6 +242,18 @@ export function ClassificationConsole({
                 </select>
                 {actions[selected.action] ? <p className="muted">{actions[selected.action].description}</p> : null}
               </div>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={Boolean(selected.attach_on_human_decode)}
+                  onChange={(e) => setSelected({ ...selected, attach_on_human_decode: e.target.checked })}
+                />
+                Attach on human decode
+              </label>
+              <p className="muted">
+                Agents cannot select, filter, or see this column. After an audited human decode, the gateway
+                re-fetches it by entity key and attaches it for staff review.
+              </p>
               <div>
                 <label>Reviewer notes</label>
                 <textarea
@@ -261,6 +274,7 @@ export function ClassificationConsole({
                       safe_harbor: selected.safe_harbor,
                       action: selected.action,
                       notes: selected.notes,
+                      attach_on_human_decode: Boolean(selected.attach_on_human_decode),
                     })
                     setNotice(`Saved ${selected.table}.${selected.column}`)
                   })
@@ -278,6 +292,7 @@ export function ClassificationConsole({
                       safe_harbor: selected.safe_harbor,
                       action: selected.action,
                       notes: selected.notes,
+                      attach_on_human_decode: Boolean(selected.attach_on_human_decode),
                       approve: true,
                     })
                     setNotice(`Approved ${selected.table}.${selected.column}`)
