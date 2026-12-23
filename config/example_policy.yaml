@@ -1,11 +1,12 @@
-# Fail-closed schema policy for the clinic reporting test bed.
-# Snowflake: account <SNOWFLAKE_ACCOUNT>, a HIPAA-eligible Azure or AWS region, Standard Edition.
-# Any table not listed under allowed_tables is denied.
-# Direct identifiers never leave Mode 1; Mode 2 tokenizes them inside the HIPAA boundary.
+# EXAMPLE configuration only. Copy this file outside the repository and point
+# POLICY_PATH at your private policy. Any table not listed under allowed_tables
+# is denied. Direct identifiers never leave Mode 1; Mode 2 tokenizes them
+# inside the HIPAA boundary.
 
 version: 1
-name: clinic_dw
-dialect_default: snowflake
+name: example_clinic
+example: true
+dialect_default: postgres
 default_k: 5
 quoted_identifiers: true
 

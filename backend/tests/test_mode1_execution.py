@@ -5,7 +5,7 @@ def test_mode1_suppresses_small_groups(service):
         FROM CLINIC_DW.PREP.APPOINTMENT
         GROUP BY "ClinicId"
         ''',
-        dialect="snowflake",
+        dialect="postgres",
     )
     assert result["row_count"] >= 1
     for row in result["rows"]:
@@ -21,7 +21,7 @@ def test_mode1_no_patient_ids_or_names(service):
         FROM CLINIC_DW.PREP.APPOINTMENT
         GROUP BY "ServiceType"
         ''',
-        dialect="duckdb",
+        dialect="postgres",
     )
     blob = str(result["rows"])
     assert "SYN-P" not in blob
@@ -36,6 +36,6 @@ def test_mode1_date_trunc_month(service):
         FROM CLINIC_DW.PREP.APPOINTMENT
         GROUP BY DATE_TRUNC('month', "DateOfService")
         ''',
-        dialect="duckdb",
+        dialect="postgres",
     )
     assert result["row_count"] >= 1

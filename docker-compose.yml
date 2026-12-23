@@ -41,7 +41,7 @@ services:
       VAULT_POSTGRES_DSN: postgresql://gateway:gateway@postgres:5432/gateway_vault
       VAULT_REDIS_URL: redis://redis:6379/0
       AUDIT_SQLITE_PATH: /app/data/audit.sqlite
-      POLICY_PATH: /app/config/schema_policy.yaml
+      POLICY_PATH: /app/config/example_policy.yaml
       CORS_ORIGINS: http://localhost:8080,http://localhost:5173
       MCP_ALLOWED_HOSTS: localhost:*,127.0.0.1:*,gateway:*,gateway:8000
       MCP_ALLOWED_ORIGINS: http://localhost:*,http://127.0.0.1:*,http://localhost:8080

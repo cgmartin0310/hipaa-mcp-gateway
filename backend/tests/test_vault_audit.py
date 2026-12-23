@@ -7,12 +7,19 @@ def test_aes_gcm_roundtrip():
     assert decrypt_json(key, nonce, ct) == b'{"ok":true}'
 
 
-def test_vault_ttl_and_encryption_at_rest(service, tmp_path):
+def test_vault_ttl_and_encryption_at_rest(service):
+    import psycopg
+
     result = service.query_tokenized(
         'SELECT "PatientId" FROM CLINIC_DW.PREP.PATIENT',
-        dialect="snowflake",
+        dialect="postgres",
     )
-    raw = (tmp_path / "vault.sqlite").read_bytes()
+    with psycopg.connect(service.settings.vault_postgres_dsn) as conn:
+        row = conn.execute(
+            "SELECT ciphertext FROM vault_sessions WHERE session_id = %s",
+            (result["session_id"],),
+        ).fetchone()
+    raw = bytes(row[0])
     assert b"SYN-P0001" not in raw
     assert b"Avery" not in raw
     payload = service.vault.get(result["session_id"])
@@ -22,12 +29,12 @@ def test_vault_ttl_and_encryption_at_rest(service, tmp_path):
 def test_audit_has_no_raw_phi_and_chain_holds(service):
     service.query_aggregate(
         'SELECT "Status", COUNT(*) FROM CLINIC_DW.PREP.APPOINTMENT GROUP BY "Status"',
-        dialect="snowflake",
+        dialect="postgres",
     )
     try:
         service.query_aggregate(
             'SELECT * FROM CLINIC_DW.HR.EMPLOYEES',
-            dialect="snowflake",
+            dialect="postgres",
         )
     except Exception:
         pass

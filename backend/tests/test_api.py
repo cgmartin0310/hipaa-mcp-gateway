@@ -18,7 +18,7 @@ def test_rest_gateway_and_decode_ui_flow():
             headers={"Authorization": "Bearer test-agent-token"},
             json={
                 "sql": 'SELECT "Status", COUNT(*) FROM CLINIC_DW.PREP.APPOINTMENT GROUP BY "Status"',
-                "dialect": "snowflake",
+                "dialect": "postgres",
             },
         )
         assert ok.status_code == 200, ok.text
@@ -27,7 +27,7 @@ def test_rest_gateway_and_decode_ui_flow():
         blocked = client.post(
             "/api/v1/query/aggregate",
             headers={"Authorization": "Bearer test-agent-token"},
-            json={"sql": "SELECT * FROM CLINIC_DW.HR.EMPLOYEES", "dialect": "snowflake"},
+            json={"sql": "SELECT * FROM CLINIC_DW.HR.EMPLOYEES", "dialect": "postgres"},
         )
         assert blocked.status_code == 403
         assert blocked.json()["detail"]["error"] == "POLICY_VIOLATION"
@@ -48,7 +48,7 @@ def test_rest_gateway_and_decode_ui_flow():
             headers=headers,
             json={
                 "sql": 'SELECT "PatientId", "Status" FROM CLINIC_DW.PREP.APPOINTMENT',
-                "dialect": "snowflake",
+                "dialect": "postgres",
             },
         )
         assert playground.status_code == 200, playground.text

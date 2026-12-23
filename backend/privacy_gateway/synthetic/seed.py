@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
-from pathlib import Path
 from typing import Any
 
 # Clearly fictional names, 555 phones, example.test emails, invented IDs.
@@ -337,52 +336,16 @@ def _insert_sql(fq: str, rows: list[dict[str, Any]]) -> tuple[str, list[list[Any
     return sql, values
 
 
-def seed_duckdb(path: str | Path, *, as_of: date | None = None) -> None:
-    import duckdb
-
-    db_path = Path(path)
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    if db_path.exists():
-        db_path.unlink()
-    catalog_path = db_path.with_suffix(".catalog.duckdb")
-    if catalog_path.exists():
-        catalog_path.unlink()
-    con = duckdb.connect(str(db_path))
-    try:
-        con.execute(f"ATTACH '{catalog_path.as_posix()}' AS CLINIC_DW")
-        con.execute("CREATE SCHEMA CLINIC_DW.PREP")
-        con.execute("CREATE SCHEMA CLINIC_DW.HR")
-        rows = generate_rows(as_of)
-        for table, ddl in TABLE_DDL.items():
-            schema = "HR" if table == "EMPLOYEES" else "PREP"
-            fq = f'CLINIC_DW.{schema}."{table}"' if table != table.upper() else f"CLINIC_DW.{schema}.{table}"
-            fq = f"CLINIC_DW.{schema}.{table}"
-            con.execute(ddl.format(fq=fq))
-            sql, values = _insert_sql(fq, rows[table])
-            if sql:
-                con.executemany(sql, values)
-        # EXTERNAL_RECORDS decoy catalog
-        external_records_path = db_path.with_suffix(".external_records.duckdb")
-        if external_records_path.exists():
-            external_records_path.unlink()
-        con.execute(f"ATTACH '{external_records_path.as_posix()}' AS EXTERNAL_RECORDS")
-        con.execute("CREATE SCHEMA EXTERNAL_RECORDS.PREP")
-        con.execute('CREATE TABLE EXTERNAL_RECORDS.PREP.EVENTS ("EventId" VARCHAR, "PatientName" VARCHAR)')
-        con.execute("INSERT INTO EXTERNAL_RECORDS.PREP.EVENTS VALUES ('EVT-1', 'Synthetic Decoy')")
-    finally:
-        con.close()
-
-
 def seed_postgres_sql() -> str:
-    """Return idempotent Postgres DDL/DML for docker init. Synthetic only."""
+    """Return idempotent Postgres DDL/DML for the example policy fixture. Synthetic only."""
     rows = generate_rows()
     statements = [
-        "CREATE SCHEMA IF NOT EXISTS prep;",
-        "CREATE SCHEMA IF NOT EXISTS hr;",
+        'CREATE SCHEMA IF NOT EXISTS "PREP";',
+        'CREATE SCHEMA IF NOT EXISTS "HR";',
     ]
     pg_ddl = {
         "PATIENT": '''
-            CREATE TABLE IF NOT EXISTS prep."PATIENT" (
+            CREATE TABLE IF NOT EXISTS "PREP"."PATIENT" (
                 "PatientId" TEXT, "PatientFirstName" TEXT, "PatientLastName" TEXT,
                 "DateOfBirth" DATE, "Phone" TEXT, "Email" TEXT, "Address" TEXT,
                 "City" TEXT, "State" TEXT, "Zip" TEXT, "Gender" TEXT,
@@ -390,7 +353,7 @@ def seed_postgres_sql() -> str:
             );
         ''',
         "APPOINTMENT": '''
-            CREATE TABLE IF NOT EXISTS prep."APPOINTMENT" (
+            CREATE TABLE IF NOT EXISTS "PREP"."APPOINTMENT" (
                 "AppointmentId" TEXT, "PatientId" TEXT, "PatientFirstName" TEXT,
                 "PatientLastName" TEXT, "DateOfBirth" DATE, "ApptDate" DATE,
                 "DateOfService" DATE, "ApptTime" TEXT, "Status" TEXT,
@@ -401,7 +364,7 @@ def seed_postgres_sql() -> str:
             );
         ''',
         "REFERRAL": '''
-            CREATE TABLE IF NOT EXISTS prep."REFERRAL" (
+            CREATE TABLE IF NOT EXISTS "PREP"."REFERRAL" (
                 "ReferralId" TEXT, "PatientId" TEXT, "PatientFirstName" TEXT,
                 "PatientLastName" TEXT, "DateOfBirth" DATE, "Phone" TEXT,
                 "ReferralDate" DATE, "ReferringProvider" TEXT, "Status" TEXT,
@@ -409,7 +372,7 @@ def seed_postgres_sql() -> str:
             );
         ''',
         "WAITLIST": '''
-            CREATE TABLE IF NOT EXISTS prep."WAITLIST" (
+            CREATE TABLE IF NOT EXISTS "PREP"."WAITLIST" (
                 "WaitlistId" TEXT, "PatientId" TEXT, "PatientFirstName" TEXT,
                 "PatientLastName" TEXT, "DateOfBirth" DATE, "Phone" TEXT,
                 "AddedDate" DATE, "Priority" TEXT, "ClinicId" TEXT,
@@ -417,38 +380,38 @@ def seed_postgres_sql() -> str:
             );
         ''',
         "UTILIZATION": '''
-            CREATE TABLE IF NOT EXISTS prep."UTILIZATION" (
+            CREATE TABLE IF NOT EXISTS "PREP"."UTILIZATION" (
                 "ClinicId" TEXT, "WeekStart" DATE, "ScheduledHours" DOUBLE PRECISION,
                 "AvailableHours" DOUBLE PRECISION, "UtilizationRate" DOUBLE PRECISION,
                 "TherapistCount" INTEGER, "ServiceType" TEXT
             );
         ''',
         "OPENSLOTS": '''
-            CREATE TABLE IF NOT EXISTS prep."OPENSLOTS" (
+            CREATE TABLE IF NOT EXISTS "PREP"."OPENSLOTS" (
                 "SlotId" TEXT, "ClinicId" TEXT, "SlotDate" DATE, "StartTime" TEXT,
                 "DurationMinutes" INTEGER, "TherapistId" TEXT, "ServiceType" TEXT
             );
         ''',
         "RATES": '''
-            CREATE TABLE IF NOT EXISTS prep."RATES" (
+            CREATE TABLE IF NOT EXISTS "PREP"."RATES" (
                 "RateId" TEXT, "ServiceType" TEXT, "PayerType" TEXT,
                 "UnitRate" DOUBLE PRECISION, "EffectiveDate" DATE, "ClinicId" TEXT
             );
         ''',
         "EMPLOYEES": '''
-            CREATE TABLE IF NOT EXISTS hr."EMPLOYEES" (
+            CREATE TABLE IF NOT EXISTS "HR"."EMPLOYEES" (
                 "EmployeeId" TEXT, "EmployeeName" TEXT, "SSN" TEXT
             );
         ''',
         "LEGACY_APPOINTMENTS": '''
-            CREATE TABLE IF NOT EXISTS prep."LEGACY_APPOINTMENTS" (
+            CREATE TABLE IF NOT EXISTS "PREP"."LEGACY_APPOINTMENTS" (
                 "AppointmentId" TEXT, "PatientId" TEXT, "ApptDate" DATE
             );
         ''',
     }
     statements.extend(pg_ddl.values())
     for table, table_rows in rows.items():
-        schema = "hr" if table == "EMPLOYEES" else "prep"
+        schema = '"HR"' if table == "EMPLOYEES" else '"PREP"'
         fq = f'{schema}."{table}"'
         statements.append(f"TRUNCATE {fq};")
         if not table_rows:

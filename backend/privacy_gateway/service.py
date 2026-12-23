@@ -114,12 +114,15 @@ class GatewayService:
         columns, rows = _canonicalize_columns(columns, rows, guard.table)
         session = session_id
         if guard.phi:
+            mode2 = self.policy.document.mode2
             session, rows, _payload = tokenize_rows(
                 rows,
                 guard.table,
                 self.vault,
                 self.master_key,
                 session_id=session_id,
+                shift_min_days=mode2.date_shift_min_days,
+                shift_max_days=mode2.date_shift_max_days,
             )
             columns = list(rows[0].keys()) if rows else [
                 c for c in columns if c.strip('"').lower() not in {x.lower() for x in guard.table.direct_identifiers}

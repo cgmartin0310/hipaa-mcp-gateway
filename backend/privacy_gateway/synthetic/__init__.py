@@ -1,3 +1,3 @@
-from privacy_gateway.synthetic.seed import seed_duckdb, seed_postgres_sql
+from privacy_gateway.synthetic.seed import seed_postgres_sql
 
-__all__ = ["seed_duckdb", "seed_postgres_sql"]
+__all__ = ["seed_postgres_sql"]

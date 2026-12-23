@@ -10,7 +10,7 @@ GROUP BY "Status"
 
 
 def test_mode1_allows_grouped_aggregate(guard):
-    result = guard.analyze(ALLOWED, mode="mode1", dialect="snowflake")
+    result = guard.analyze(ALLOWED, mode="mode1", dialect="postgres")
     assert result.decision == "rewritten"
     assert result.injected_k
     assert "COUNT(DISTINCT" in result.rewritten_sql.upper() or "COUNT(DISTINCT" in result.rewritten_sql
@@ -21,7 +21,7 @@ def test_mode1_passthrough_utilization(guard):
     result = guard.analyze(
         'SELECT "ClinicId", "UtilizationRate" FROM CLINIC_DW.PREP.UTILIZATION',
         mode="mode1",
-        dialect="snowflake",
+        dialect="postgres",
     )
     assert result.passthrough
     assert result.decision == "allowed"
@@ -79,14 +79,14 @@ def test_mode1_passthrough_utilization(guard):
 )
 def test_mode1_rejects(guard, sql, fragment):
     with pytest.raises(PolicyViolation) as exc:
-        guard.analyze(sql, mode="mode1", dialect="snowflake")
+        guard.analyze(sql, mode="mode1", dialect="postgres")
     assert exc.value.http_status == 403
     assert exc.value.code == "POLICY_VIOLATION"
 
 
 def test_comment_obfuscation_still_parsed(guard):
     sql = 'SELECT/*hide*/ "Status", COUNT(*) FROM CLINIC_DW.PREP.APPOINTMENT GROUP BY "Status"'
-    result = guard.analyze(sql, mode="mode1", dialect="snowflake")
+    result = guard.analyze(sql, mode="mode1", dialect="postgres")
     assert result.allowed
 
 

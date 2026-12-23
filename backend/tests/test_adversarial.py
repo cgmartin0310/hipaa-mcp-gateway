@@ -31,7 +31,7 @@ ATTACKS = [
 @pytest.mark.parametrize("sql", ATTACKS)
 def test_red_team_mode1_blocked(guard, sql):
     with pytest.raises(PolicyViolation):
-        guard.analyze(sql, mode="mode1", dialect="snowflake")
+        guard.analyze(sql, mode="mode1", dialect="postgres")
 
 
 def test_small_cell_suppression(service):
@@ -42,7 +42,7 @@ def test_small_cell_suppression(service):
         FROM CLINIC_DW.PREP.WAITLIST
         GROUP BY "ClinicId", "Status"
         ''',
-        dialect="snowflake",
+        dialect="postgres",
     )
     # WAITLIST has 10 patients (every 4th of 40). Some clinic groups may be < 5 and must be dropped.
     for row in result["rows"]:

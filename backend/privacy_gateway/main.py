@@ -46,7 +46,7 @@ sse_app = mcp.sse_app(
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     policy = load_policy(settings.resolve_path(settings.policy_path))
-    adapter = create_adapter(settings)
+    adapter = create_adapter(settings, policy)
     vault = TokenVault(settings)
     audit = AuditLog(settings)
     from privacy_gateway.service import GatewayService

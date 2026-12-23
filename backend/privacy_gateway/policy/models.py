@@ -100,7 +100,8 @@ class Catalog(BaseModel):
 class PolicyDocument(BaseModel):
     version: int
     name: str
-    dialect_default: str = "snowflake"
+    dialect_default: str = "postgres"
+    example: bool = False
     default_k: int = 5
     quoted_identifiers: bool = True
     catalog: Catalog
@@ -126,17 +127,31 @@ class PolicyDocument(BaseModel):
                     "passthrough": table.passthrough,
                     "k": table.k if table.phi else None,
                     "entity_key": table.entity_key,
+                    "token_prefix": table.token_prefix,
+                    "entity_id_columns": table.entity_id_columns,
+                    "groupable_columns": table.groupable_columns,
                     "columns": table.columns,
                     "direct_identifiers": table.direct_identifiers,
                     "date_columns": table.date_columns,
                 }
             )
+        prefixes = sorted(
+            {
+                prefix
+                for table in self.allowed_tables.values()
+                for prefix in table.entity_id_columns.values()
+            }
+        )
         return {
             "name": self.name,
+            "example": self.example,
+            "dialect_default": self.dialect_default,
+            "quoted_identifiers": self.quoted_identifiers,
             "catalog": {
                 "database": self.catalog.database,
                 "schema": self.catalog.schema_name,
             },
+            "token_prefixes": prefixes,
             "default_k": self.default_k,
             "tables": tables,
             "denied_objects": [
