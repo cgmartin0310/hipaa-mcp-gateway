@@ -18,6 +18,7 @@ from privacy_gateway.datasource.sqlgen import generate_readonly_sql
 from privacy_gateway.datasource.store import DatasourceStore
 from privacy_gateway.errors import GatewayError, PolicyViolation
 from privacy_gateway.modes.aggregate import strip_leaky_columns, suppress_small_groups
+from privacy_gateway.modes.enrich import attach_human_only_columns
 from privacy_gateway.modes.tokenize import decode_payload, tokenize_rows
 from privacy_gateway.policy.ast_guard import SqlGuard, normalize_dialect
 from privacy_gateway.policy.loader import Policy, load_policy
@@ -438,6 +439,13 @@ class GatewayService:
             columns = list(rows[0].keys()) if rows else [
                 c for c in columns if c.strip('"').lower() not in {x.lower() for x in guard.table.direct_identifiers}
             ]
+            if guard.hidden_entity_key:
+                hidden = guard.hidden_entity_key.lower()
+                columns = [c for c in columns if c.strip('"').lower() != hidden]
+                rows = [
+                    {k: v for k, v in row.items() if k.strip('"').lower() != hidden}
+                    for row in rows
+                ]
         self.audit.append(
             event_type="query",
             actor=actor,
@@ -448,7 +456,7 @@ class GatewayService:
             reason=guard.reason,
             sql=sql,
         )
-        return {
+        payload = {
             "mode": "mode2",
             "decision": guard.decision,
             "reason": guard.reason,
@@ -456,6 +464,29 @@ class GatewayService:
             "columns": columns,
             "rows": rows,
             "row_count": len(rows),
+        }
+        if session:
+            payload["decode_session_id"] = session
+            payload["decode_url"] = self.decode_url_for(session)
+        return payload
+
+    def decode_url_for(self, session_id: str) -> str:
+        base = (self.settings.decode_ui_base_url or "http://localhost:8080").rstrip("/")
+        return f"{base}/decode?session={session_id}"
+
+    def connect_info(self) -> dict[str, Any]:
+        gateway = (self.settings.gateway_public_url or "http://localhost:8000").rstrip("/")
+        decode_ui = (self.settings.decode_ui_base_url or "http://localhost:8080").rstrip("/")
+        return {
+            "gateway_public_url": gateway,
+            "decode_ui_base_url": decode_ui,
+            "token_placeholder": "${env:GATEWAY_API_TOKEN}",
+            "endpoints": {
+                "mcp_streamable_http": f"{gateway}/mcp",
+                "mcp_sse": f"{gateway}/mcp-sse/sse",
+                "rest_aggregate": f"{gateway}/api/v1/query/aggregate",
+                "rest_tokenized": f"{gateway}/api/v1/query/tokenized",
+            },
         }
 
     def decode(
@@ -466,7 +497,56 @@ class GatewayService:
         rows: list[dict[str, Any]] | None = None,
         actor: str = "human",
     ) -> dict[str, Any]:
+        vault_payload = self.vault.get(session_id)
+        source_rows = rows or vault_payload.get("last_rows")
         result = decode_payload(self.vault, session_id, text=text, rows=rows)
+        table_name = vault_payload.get("table")
+        table = None
+        if table_name:
+            try:
+                table = self.policy.get_table(str(table_name))
+            except Exception:
+                table = None
+        if table is not None:
+            enriched = attach_human_only_columns(
+                policy=self.policy,
+                adapter=self.adapter,
+                table=table,
+                payload=vault_payload,
+                decoded_rows=result.get("decoded_rows"),
+                quoted=bool(self.policy.document.quoted_identifiers),
+                max_rows=int(self.policy.document.mode2.max_rows),
+                source_rows=source_rows if isinstance(source_rows, list) else None,
+            )
+            result["decoded_rows"] = enriched["decoded_rows"]
+            result["human_only_columns"] = enriched["human_only_columns"]
+            result["enrichment"] = enriched["enrichment"]
+            if enriched["enrichment"].get("ran"):
+                columns = enriched["enrichment"].get("columns") or []
+                sources = enriched["enrichment"].get("source_tables") or []
+                self.audit.append(
+                    event_type="human_enrichment",
+                    actor=actor,
+                    session_id=session_id,
+                    decision="allowed",
+                    reason=(
+                        "Human-only decode enrichment attached "
+                        f"{', '.join(columns) or 'no columns'} "
+                        f"from {', '.join(sources) or table.table} "
+                        f"for {int(enriched['enrichment'].get('row_count') or 0)} row(s)."
+                    ),
+                )
+        else:
+            result["human_only_columns"] = []
+            result["enrichment"] = {
+                "ran": False,
+                "source_tables": [],
+                "columns": [],
+                "row_count": 0,
+                "warnings": ["Session table is no longer on the allowlist; human-only enrichment was skipped."],
+            }
+        result["decode_session_id"] = session_id
+        result["decode_url"] = self.decode_url_for(session_id)
         self.audit.append(
             event_type="decode",
             actor=actor,

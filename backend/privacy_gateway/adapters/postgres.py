@@ -64,6 +64,32 @@ class PostgresAdapter:
             json_rows.append(converted)
         return columns, json_rows
 
+    def execute_params(self, sql: str, params: tuple | list) -> tuple[list[str], list[dict[str, Any]]]:
+        """Run a parameterized read-only query. Used for human-only decode enrichment."""
+        rewritten = rewrite_catalog_prefix(sql, self.catalog_database)
+        rewritten = quote_policy_relations(rewritten, self.quoted_relations)
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SHOW default_transaction_read_only")
+                flag = cur.fetchone()
+                read_only = list(flag.values())[0] if isinstance(flag, dict) else flag[0]
+                if str(read_only).lower() not in {"on", "true", "1"}:
+                    raise GatewayError(
+                        "ADAPTER_ERROR",
+                        "PostgreSQL session is not read-only; refusing to query.",
+                        http_status=500,
+                    )
+                cur.execute(rewritten, params)
+                rows = cur.fetchall()
+                columns = [desc.name for desc in cur.description] if cur.description else []
+        json_rows = []
+        for row in rows:
+            converted = {}
+            for key, value in row.items():
+                converted[key] = value.isoformat() if hasattr(value, "isoformat") else value
+            json_rows.append(converted)
+        return columns, json_rows
+
     def close(self) -> None:
         return None
 

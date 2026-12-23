@@ -50,6 +50,8 @@ services:
       # Writable copy of the example policy so Decode UI "Save policy" works in Docker.
       POLICY_PATH: ${POLICY_PATH:-/app/data/policy.yaml}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080,http://localhost:5173}
+      GATEWAY_PUBLIC_URL: ${GATEWAY_PUBLIC_URL:-http://localhost:8000}
+      DECODE_UI_BASE_URL: ${DECODE_UI_BASE_URL:-http://localhost:8080}
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-localhost:*,127.0.0.1:*,gateway:*,gateway:8000}
       MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-http://localhost:*,http://127.0.0.1:*,http://localhost:8080}
     ports:

@@ -30,6 +30,8 @@ def _env(tmp_path_factory):
     os.environ["DECODE_UI_USERNAME"] = "privacy.officer"
     os.environ["DECODE_UI_PASSWORD"] = "test-decode-password"
     os.environ["DECODE_UI_JWT_SECRET"] = "test-jwt-secret"
+    os.environ["DECODE_UI_BASE_URL"] = "http://localhost:8080"
+    os.environ["GATEWAY_PUBLIC_URL"] = "http://localhost:8000"
     os.environ["DATA_DIR"] = str(data)
     from privacy_gateway.settings import get_settings
 

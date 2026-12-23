@@ -59,6 +59,8 @@ def test_rest_gateway_and_decode_ui_flow():
             json={"session_id": session_id, "rows": playground.json()["rows"][:3]},
         )
         assert decoded.status_code == 200
+        assert decoded.json()["decoded_rows"][0].get("DateOfBirth")
+        assert "human_only_columns" in decoded.json()
         export = client.post(
             "/api/v1/export",
             headers=headers,
@@ -66,12 +68,52 @@ def test_rest_gateway_and_decode_ui_flow():
         )
         assert export.status_code == 200
         assert "text/csv" in export.headers["content-type"]
+        assert "DateOfBirth" in export.text
         xlsx = client.post(
             "/api/v1/export",
             headers=headers,
             json={"session_id": session_id, "rows": playground.json()["rows"][:3], "format": "xlsx"},
         )
         assert xlsx.status_code == 200
+        from io import BytesIO
+        from openpyxl import load_workbook
+
+        workbook = load_workbook(BytesIO(xlsx.content))
+        xlsx_headers = [cell.value for cell in next(workbook.active.iter_rows(min_row=1, max_row=1))]
+        assert "DateOfBirth" in xlsx_headers
+        assert "Phone" in xlsx_headers
+        agent_decode = client.post(
+            "/api/v1/decode",
+            headers={"Authorization": "Bearer test-agent-token"},
+            json={"session_id": session_id},
+        )
+        assert agent_decode.status_code == 403
+        agent_export = client.post(
+            "/api/v1/export",
+            headers={"Authorization": "Bearer test-agent-token"},
+            json={"session_id": session_id, "format": "csv"},
+        )
+        assert agent_export.status_code == 403
+        connect = client.get("/api/v1/connect", headers=headers)
+        assert connect.status_code == 200
+        assert "test-agent-token" not in connect.text
+        assert "${env:GATEWAY_API_TOKEN}" in connect.text
+        assert client.get(
+            "/api/v1/connect",
+            headers={"Authorization": "Bearer test-agent-token"},
+        ).status_code == 403
+        tokenized = client.post(
+            "/api/v1/query/tokenized",
+            headers={"Authorization": "Bearer test-agent-token"},
+            json={
+                "sql": 'SELECT "PatientId", "Status" FROM CLINIC_DW.PREP.APPOINTMENT',
+                "dialect": "postgres",
+            },
+        )
+        assert tokenized.status_code == 200
+        assert tokenized.json()["decode_url"].endswith(tokenized.json()["session_id"])
+        assert "DateOfBirth" not in str(tokenized.json()["rows"])
+        assert "PatientFirstName" not in str(tokenized.json()["rows"])
 
         def hit(path: str) -> int:
             return client.get(path, headers=headers).status_code

@@ -43,6 +43,8 @@ Anything not on the allowlist is denied.
 ### Mode 2 — Tokenize + Date-Shift Vault
 Row-level operational queries run inside the HIPAA boundary. Direct identifiers named in the policy are stripped. Entity IDs become per-session tokens using the policy prefixes. Date columns named in the policy shift by a consistent per-entity offset. Relative intervals are computed from the real dates before shifting. Mappings live in an AES-256-GCM vault with per-session keys and a configurable TTL (default 24 hours). The default vault backend is PostgreSQL.
 
+Approved columns flagged `attach_on_human_decode` stay hidden from agents. Mode 2 still returns a `decode_url` for the session. On human decode, the gateway re-fetches those columns by `entity_key` (and optional `human_enrichment_source`) and attaches them for staff. Agents cannot select or filter on the flagged columns.
+
 ## Quickstart (UI onboarding, no YAML required)
 
 1. Start the stack with Docker Compose (see below). The Decode UI is at http://localhost:8080.
@@ -106,7 +108,7 @@ Classification status is `approved`, `needs_review`, or `unclassified`. **Fail c
 2. Run **Scan schema**. The gateway reads PostgreSQL `information_schema` (tables, columns, SQL types) and auto-classifies with in-process name/type heuristics.
 3. Optional **bounded in-VPC pattern sampling** inspects a small `LIMIT`ed row sample inside the gateway process for SSN, email, phone, IP, URL, ZIP, and date-of-birth patterns. Sample values are never sent to an external service, never returned to the UI or agent, and never written to the audit log.
 4. Re-scans preserve existing human-approved tags. New columns stay `needs_review`.
-5. Review the exception queue, set the Safe Harbor category and action, then approve one column or bulk-approve high-confidence suggestions.
+5. Review the exception queue, set the Safe Harbor category and action, optionally enable **Attach on human decode** for restricted columns such as date of birth, name, or phone, then approve one column or bulk-approve high-confidence suggestions.
 6. **Preview YAML diff** to export the policy. **Save policy** writes `POLICY_PATH` and reloads in-memory state when the file is writable. If the mounted policy is read-only, download the YAML and apply it through change control.
 
 Zero external LLM calls are made with PHI or database values.
@@ -173,8 +175,9 @@ All `/api/v1/*` routes except login require `Authorization: Bearer <token>`.
 | GET | `/api/v1/schemas` | human/agent | Allowlisted schema from the active policy |
 | POST | `/api/v1/query/aggregate` | agent | Mode 1 |
 | POST | `/api/v1/query/tokenized` | agent | Mode 2 |
-| POST | `/api/v1/decode` | human | Rehydrate tokens |
-| POST | `/api/v1/export` | human | CSV or XLSX |
+| POST | `/api/v1/decode` | human only | Rehydrate tokens and attach human-only columns |
+| POST | `/api/v1/export` | human only | CSV or XLSX, including human-only columns |
+| GET | `/api/v1/connect` | human only | Public MCP/REST endpoints and token placeholder |
 | GET | `/api/v1/audit` | human | Immutable audit log |
 | POST | `/api/v1/playground/*` | human | UI playground |
 | GET | `/api/v1/classification/identifiers` | human | Safe Harbor 18-identifier catalog |
@@ -203,6 +206,12 @@ curl -s http://localhost:8000/api/v1/query/aggregate \
 ```
 
 The table names in that example come from `config/example_policy.yaml`. A private policy uses its own names.
+
+Mode 2 responses include `decode_session_id` and `decode_url` (`DECODE_UI_BASE_URL`, default `http://localhost:8080`). The URL carries only the opaque session id. Opening it while signed out sends staff through Decode UI login and then back to that session.
+
+## Connect your agent
+
+The Decode UI **Connect your agent** tab lists Streamable HTTP `/mcp`, legacy SSE `/mcp-sse/sse`, and the Mode 1 / Mode 2 REST routes. Edit the gateway base URL for a VPC hostname and copy Cursor, Claude Desktop, or Python/curl snippets. Snippets always use `${env:GATEWAY_API_TOKEN}` or `<GATEWAY_API_TOKEN>`; the backend never returns the real token.
 
 ## MCP client setup
 
@@ -283,7 +292,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-- Decode UI: http://localhost:8080
+- Decode UI: http://localhost:8080 (`DECODE_UI_BASE_URL`)
 - Gateway: http://localhost:8000
 - Postgres example database `clinic_dw` + vault database `gateway_vault`
 - Redis available for `VAULT_BACKEND=redis`
@@ -298,6 +307,7 @@ Validate the file without starting services:
 ```bash
 docker compose config
 POSTGRES_DSN=postgresql://reader:secret@db.internal:5432/warehouse POLICY_PATH=/app/data/policy.yaml docker compose config
+DECODE_UI_BASE_URL=https://decode.internal.example docker compose config
 ```
 
 ## PostgreSQL read-only role (script only)
@@ -326,5 +336,6 @@ This project never executes that script and never hardcodes database passwords.
 - Fail closed: unknown tables, dialects, statement shapes, and unclassified or `needs_review` columns are denied.
 - Mode 1 output cannot include entity keys, direct identifiers, or exact dates named in the policy.
 - Mode 2 output is tokenized; decode is a human, audited action.
+- `attach_on_human_decode` columns are blocked for agents and attached only during human decode. Audit events record table/column names and row counts, never raw values.
 - Quoted mixed-case identifiers are preserved when the policy enables quoting.
 - Zero real PHI in fixtures: names, phones (`555-01xx`), and emails (`@example.test`) are invented.

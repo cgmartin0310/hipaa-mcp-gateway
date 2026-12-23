@@ -53,6 +53,7 @@ export async function login(username: string, password: string) {
 
 export const api = {
   kpis: () => request<Json>('/api/v1/kpis'),
+  connect: () => request<Json>('/api/v1/connect'),
   schemas: () => request<Json>('/api/v1/schemas'),
   sessions: () => request<{ sessions: Json[] }>('/api/v1/sessions'),
   session: (id: string) => request<Json>(`/api/v1/sessions/${id}`),

@@ -90,6 +90,7 @@ class ColumnPatchBody(BaseModel):
     risk_class: str | None = None
     status: str | None = None
     approve: bool = False
+    attach_on_human_decode: bool | None = None
 
 
 class ApproveItem(BaseModel):
@@ -163,8 +164,13 @@ def get_session(session_id: str, actor: str = Depends(require_human)) -> dict[st
     }
 
 
+@router.get("/api/v1/connect")
+def connect_info(actor: str = Depends(require_human_only)) -> dict[str, Any]:
+    return get_service().connect_info()
+
+
 @router.post("/api/v1/decode")
-def decode(body: DecodeBody, actor: str = Depends(require_human)) -> dict[str, Any]:
+def decode(body: DecodeBody, actor: str = Depends(require_human_only)) -> dict[str, Any]:
     try:
         return get_service().decode(body.session_id, text=body.text, rows=body.rows, actor=actor)
     except GatewayError as exc:
@@ -173,7 +179,7 @@ def decode(body: DecodeBody, actor: str = Depends(require_human)) -> dict[str, A
 
 
 @router.post("/api/v1/export")
-def export_decoded(body: ExportBody, actor: str = Depends(require_human)):
+def export_decoded(body: ExportBody, actor: str = Depends(require_human_only)):
     service = get_service()
     try:
         decoded = service.decode(body.session_id, text=body.text, rows=body.rows, actor=actor)
@@ -304,7 +310,8 @@ def classification_update_column(
             reason=(
                 f"Updated {table_name}.{column_name} "
                 f"hipaa={updated['hipaa']} safe_harbor={updated['safe_harbor']} "
-                f"action={updated['action']} status={updated['status']}"
+                f"action={updated['action']} status={updated['status']} "
+                f"attach_on_human_decode={updated.get('attach_on_human_decode')}"
             ),
         )
         return updated

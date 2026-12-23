@@ -134,6 +134,8 @@ def tokenize_rows(
                 continue
             if action == "block":
                 continue
+            if item and item.attach_on_human_decode:
+                continue
             if lowered in entity_map and value is not None:
                 prefix = entity_map[lowered]
                 token = hmac_token(session_key, prefix, str(value))
@@ -177,6 +179,8 @@ def tokenize_rows(
     payload["reverse"] = reverse
     payload["offsets"] = offsets
     payload["table"] = table.table
+    payload["schema"] = table.schema_name
+    payload["entity_key"] = table.entity_key
     payload["date_columns"] = list(table.date_columns)
     payload["direct_identifiers"] = list(table.direct_identifiers)
     payload["last_rows"] = output

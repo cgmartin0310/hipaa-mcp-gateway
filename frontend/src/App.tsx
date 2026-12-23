@@ -1,9 +1,26 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { api, clearSession, getToken, getUsername, login, type Json } from './api'
 import { ClassificationConsole } from './Classification'
+import { ConnectAgent } from './ConnectAgent'
 import { DataSourceConsole } from './DataSource'
 
-type View = 'overview' | 'datasource' | 'decode' | 'playground' | 'classification' | 'audit'
+type View = 'overview' | 'datasource' | 'connect' | 'decode' | 'playground' | 'classification' | 'audit'
+
+const PENDING_SESSION_KEY = 'pg.decode.pendingSession'
+
+function readDeepLinkSession() {
+  const params = new URLSearchParams(window.location.search)
+  const fromQuery = params.get('session')
+  if (fromQuery) return fromQuery
+  return sessionStorage.getItem(PENDING_SESSION_KEY) || ''
+}
+
+function writeDecodePath(sessionId: string) {
+  const next = sessionId ? `/decode?session=${encodeURIComponent(sessionId)}` : '/decode'
+  if (`${window.location.pathname}${window.location.search}` !== next) {
+    window.history.replaceState({}, '', next)
+  }
+}
 
 type PolicyTable = {
   database: string
@@ -47,8 +64,15 @@ function asRows(value: unknown): Json[] {
   return Array.isArray(value) ? (value as Json[]) : []
 }
 
-function ResultTable({ rows }: { rows: Json[] }) {
-  const columns = useMemo(() => (rows[0] ? Object.keys(rows[0]) : []), [rows])
+function ResultTable({ rows, humanOnlyColumns = [] }: { rows: Json[]; humanOnlyColumns?: string[] }) {
+  const humanOnly = useMemo(() => new Set(humanOnlyColumns.map((col) => col.toLowerCase())), [humanOnlyColumns])
+  const columns = useMemo(() => {
+    const keys = rows[0] ? Object.keys(rows[0]) : []
+    if (!humanOnly.size) return keys
+    const visible = keys.filter((col) => !humanOnly.has(col.toLowerCase()))
+    const attached = keys.filter((col) => humanOnly.has(col.toLowerCase()))
+    return [...visible, ...attached]
+  }, [rows, humanOnly])
   if (!rows.length) return <p className="muted">No rows returned.</p>
   return (
     <div className="table-wrap">
@@ -56,7 +80,10 @@ function ResultTable({ rows }: { rows: Json[] }) {
         <thead>
           <tr>
             {columns.map((col) => (
-              <th key={col}>{col}</th>
+              <th key={col} className={humanOnly.has(col.toLowerCase()) ? 'human-only' : ''}>
+                {col}
+                {humanOnly.has(col.toLowerCase()) ? <span className="badge human-only">human-only</span> : null}
+              </th>
             ))}
           </tr>
         </thead>
@@ -64,7 +91,7 @@ function ResultTable({ rows }: { rows: Json[] }) {
           {rows.map((row, idx) => (
             <tr key={idx}>
               {columns.map((col) => (
-                <td key={col} className="mono">
+                <td key={col} className={`mono${humanOnly.has(col.toLowerCase()) ? ' human-only' : ''}`}>
                   {row[col] == null ? '—' : String(row[col])}
                 </td>
               ))}
@@ -74,6 +101,10 @@ function ResultTable({ rows }: { rows: Json[] }) {
       </table>
     </div>
   )
+}
+
+async function copyText(value: string) {
+  await navigator.clipboard.writeText(value)
 }
 
 function Login({ onReady }: { onReady: () => void }) {
@@ -131,6 +162,11 @@ function Login({ onReady }: { onReady: () => void }) {
 
 export default function App() {
   const [authed, setAuthed] = useState(Boolean(getToken()))
+  const [pendingSession] = useState(() => {
+    const session = new URLSearchParams(window.location.search).get('session') || ''
+    if (session) sessionStorage.setItem(PENDING_SESSION_KEY, session)
+    return session
+  })
   const [theme, setTheme] = useState<'dark' | 'light'>(() =>
     (localStorage.getItem('pg.theme') as 'dark' | 'light') || 'dark',
   )
@@ -153,6 +189,8 @@ export default function App() {
   const [tokenHint, setTokenHint] = useState('policy tokens')
   const [datasource, setDatasource] = useState<Json | null>(null)
   const [classificationTab, setClassificationTab] = useState<'needs_review' | 'all' | 'phi' | 'approved'>('needs_review')
+  const [connectInfo, setConnectInfo] = useState<Json | null>(null)
+  const [copied, setCopied] = useState('')
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
@@ -162,12 +200,13 @@ export default function App() {
   async function refresh() {
     setError('')
     try {
-      const [kpiData, sessionData, auditData, schemaData, sourceData] = await Promise.all([
+      const [kpiData, sessionData, auditData, schemaData, sourceData, connectData] = await Promise.all([
         api.kpis(),
         api.sessions(),
         api.audit(),
         api.schemas(),
         api.datasource(),
+        api.connect(),
       ])
       setKpis(kpiData)
       setSessions(sessionData.sessions)
@@ -175,6 +214,7 @@ export default function App() {
       setChainValid(auditData.chain_valid)
       setSchema(schemaData)
       setDatasource(sourceData)
+      setConnectInfo(connectData)
       const prefixes = Array.isArray(schemaData.token_prefixes) ? schemaData.token_prefixes.map(String) : []
       setTokenHint(prefixes.length ? prefixes.map((prefix) => `${prefix}_`).join(' / ') : 'policy tokens')
       const tables = Array.isArray(schemaData.tables) ? (schemaData.tables as PolicyTable[]) : []
@@ -194,6 +234,19 @@ export default function App() {
   useEffect(() => {
     if (authed) void refresh()
   }, [authed])
+
+  useEffect(() => {
+    if (!authed) return
+    const session = readDeepLinkSession() || pendingSession
+    if (!session) return
+    setView('decode')
+    setSessionId(session)
+    writeDecodePath(session)
+    sessionStorage.removeItem(PENDING_SESSION_KEY)
+    void api.decode({ session_id: session }).then(setDecoded).catch((err) => {
+      setError(err instanceof Error ? err.message : 'Decode failed')
+    })
+  }, [authed, pendingSession])
 
   if (!authed) return <Login onReady={() => setAuthed(true)} />
 
@@ -219,7 +272,7 @@ export default function App() {
       const result =
         mode === 'mode1'
           ? await api.playgroundAggregate(sql, dialect)
-          : await api.playgroundTokenized(sql, dialect, sessionId || undefined)
+          : await api.playgroundTokenized(sql, dialect)
       setPlayResult(result)
       if (typeof result.session_id === 'string') setSessionId(result.session_id)
       setError('')
@@ -233,6 +286,7 @@ export default function App() {
   const titles: Record<View, { title: string; subtitle: string }> = {
     overview: { title: 'Control plane', subtitle: 'Policy-driven warehouse access · fail-closed allowlist' },
     datasource: { title: 'Data Source', subtitle: 'Connect PostgreSQL, scan schemas, then review before go-live' },
+    connect: { title: 'Connect your agent', subtitle: 'MCP and REST endpoints · placeholder tokens only' },
     decode: { title: 'Human decode', subtitle: `Rehydrate ${tokenHint} tokens for authorized staff` },
     playground: { title: 'Query playground', subtitle: 'Exercise Mode 1 aggregates and Mode 2 tokenization' },
     classification: { title: 'Schema & Classification', subtitle: 'Safe Harbor review queue · fail-closed until approved' },
@@ -254,13 +308,24 @@ export default function App() {
             [
               ['overview', 'Overview'],
               ['datasource', 'Data Source'],
+              ['connect', 'Connect your agent'],
               ['decode', 'Decode sessions'],
               ['playground', 'Playground'],
               ['classification', 'Schema & Classification'],
               ['audit', 'Audit log'],
             ] as Array<[View, string]>
           ).map(([id, label]) => (
-            <button key={id} className={view === id ? 'active' : ''} onClick={() => setView(id)}>
+            <button
+              key={id}
+              className={view === id ? 'active' : ''}
+              onClick={() => {
+                setView(id)
+                if (id === 'decode' && sessionId) writeDecodePath(sessionId)
+                else if (id !== 'decode' && window.location.pathname.startsWith('/decode')) {
+                  window.history.replaceState({}, '', '/')
+                }
+              }}
+            >
               {label}
             </button>
           ))}
@@ -337,7 +402,7 @@ export default function App() {
         ) : null}
 
         {view === 'decode' ? (
-          <div className="grid-2">
+          <div className="decode-stack">
             <section className="card stack">
               <div>
                 <label>Session ID</label>
@@ -347,6 +412,23 @@ export default function App() {
                 <label>Paste agent output containing {tokenHint} tokens</label>
                 <textarea value={paste} onChange={(e) => setPaste(e.target.value)} />
               </div>
+              {sessionId ? (
+                <div className="row">
+                  <button
+                    className="btn"
+                    onClick={() => {
+                      const url = `${window.location.origin}/decode?session=${encodeURIComponent(sessionId)}`
+                      void copyText(url).then(() => setCopied('decode-link'))
+                    }}
+                  >
+                    Copy decode link
+                  </button>
+                  <a className="btn" href={`/decode?session=${encodeURIComponent(sessionId)}`}>
+                    Open decoded view
+                  </a>
+                  {copied === 'decode-link' ? <span className="ok">Copied</span> : null}
+                </div>
+              ) : null}
               <div className="row">
                 <button className="btn primary" onClick={() => void runDecode()}>
                   Decode
@@ -378,23 +460,53 @@ export default function App() {
             </section>
             <section className="card">
               <h3>Decoded rows</h3>
-              <ResultTable rows={asRows(decoded?.decoded_rows)} />
+              {Array.isArray(decoded?.human_only_columns) && (decoded?.human_only_columns as unknown[]).length ? (
+                <p className="legend muted">
+                  <span className="badge human-only">human-only</span>
+                  Columns attached after decode. The agent never saw these values.
+                </p>
+              ) : null}
+              {Array.isArray((decoded?.enrichment as Json | undefined)?.warnings)
+                ? ((decoded?.enrichment as Json).warnings as unknown[]).map((warning) => (
+                    <p key={String(warning)} className="muted">{String(warning)}</p>
+                  ))
+                : null}
+              <ResultTable
+                rows={asRows(decoded?.decoded_rows)}
+                humanOnlyColumns={
+                  Array.isArray(decoded?.human_only_columns)
+                    ? (decoded?.human_only_columns as unknown[]).map(String)
+                    : []
+                }
+              />
               <h3>Sessions</h3>
               <div className="stack">
                 {sessions.map((session) => (
-                  <button
-                    key={String(session.session_id)}
-                    className="btn"
-                    onClick={() => {
-                      const id = String(session.session_id)
-                      setSessionId(id)
-                      void api.decode({ session_id: id }).then(setDecoded).catch((err) => {
-                        setError(err instanceof Error ? err.message : 'Decode failed')
-                      })
-                    }}
-                  >
-                    {String(session.session_id)} · {String(session.token_count)} tokens
-                  </button>
+                  <div key={String(session.session_id)} className="row">
+                    <button
+                      className="btn"
+                      onClick={() => {
+                        const id = String(session.session_id)
+                        setSessionId(id)
+                        writeDecodePath(id)
+                        void api.decode({ session_id: id }).then(setDecoded).catch((err) => {
+                          setError(err instanceof Error ? err.message : 'Decode failed')
+                        })
+                      }}
+                    >
+                      {String(session.session_id)} · {String(session.token_count)} tokens
+                    </button>
+                    <button
+                      className="btn"
+                      onClick={() => {
+                        const url = `${window.location.origin}/decode?session=${encodeURIComponent(String(session.session_id))}`
+                        void copyText(url).then(() => setCopied(String(session.session_id)))
+                      }}
+                    >
+                      Copy decode link
+                    </button>
+                    {copied === String(session.session_id) ? <span className="ok">Copied</span> : null}
+                  </div>
                 ))}
               </div>
             </section>
@@ -431,10 +543,47 @@ export default function App() {
             <section className="card">
               <h3>Result</h3>
               {playResult?.session_id ? <p className="mono">session_id: {String(playResult.session_id)}</p> : null}
+              {playResult?.decode_session_id ? (
+                <p className="mono">decode_session_id: {String(playResult.decode_session_id)}</p>
+              ) : null}
+              {playResult?.decode_url ? (
+                <div className="stack">
+                  <p className="mono decode-link">
+                    decode_url:{' '}
+                    <a className="decode-url" href={String(playResult.decode_url)}>{String(playResult.decode_url)}</a>
+                  </p>
+                  <div className="row">
+                    <button
+                      className="btn"
+                      onClick={() => {
+                        void copyText(String(playResult.decode_url)).then(() => setCopied('play-decode'))
+                      }}
+                    >
+                      Copy decode link
+                    </button>
+                    <a
+                      className="btn"
+                      href={(() => {
+                        try {
+                          const parsed = new URL(String(playResult.decode_url))
+                          return `${parsed.pathname}${parsed.search}`
+                        } catch {
+                          return String(playResult.decode_url)
+                        }
+                      })()}
+                    >
+                      Open decoded view
+                    </a>
+                    {copied === 'play-decode' ? <span className="ok">Copied</span> : null}
+                  </div>
+                </div>
+              ) : null}
               <ResultTable rows={asRows(playResult?.rows)} />
             </section>
           </div>
         ) : null}
+
+        {view === 'connect' ? <ConnectAgent info={connectInfo} /> : null}
 
         {view === 'datasource' ? (
           <DataSourceConsole
