@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from privacy_gateway.policy.safe_harbor import VALID_ACTIONS, VALID_RISK_CLASSES, VALID_SOURCES, VALID_STATUSES
 
 
 class DeniedObject(BaseModel):
@@ -22,6 +24,63 @@ class RelativeInterval(BaseModel):
     when_null: str | None = None
 
     model_config = {"populate_by_name": True}
+
+
+class ColumnClassification(BaseModel):
+    hipaa: bool = False
+    safe_harbor: int | None = None
+    action: str = "block"
+    status: Literal["approved", "needs_review", "unclassified"] = "unclassified"
+    confidence: float = 0.0
+    source: Literal["auto", "human"] = "auto"
+    rationale: str = ""
+    risk_class: Literal["direct_identifier", "quasi_identifier", "free_text", "non_phi"] = "non_phi"
+    reviewed_by: str | None = None
+    reviewed_at: str | None = None
+    notes: str | None = None
+    sql_type: str | None = None
+
+    @field_validator("safe_harbor")
+    @classmethod
+    def _safe_harbor_range(cls, value: int | None) -> int | None:
+        if value is None:
+            return None
+        if int(value) < 1 or int(value) > 18:
+            raise ValueError("safe_harbor must be an identifier category from 1 to 18, or null")
+        return int(value)
+
+    @field_validator("action")
+    @classmethod
+    def _action_allowed(cls, value: str) -> str:
+        if value not in VALID_ACTIONS:
+            raise ValueError(f"Unknown handling action '{value}'")
+        return value
+
+    @field_validator("status")
+    @classmethod
+    def _status_allowed(cls, value: str) -> str:
+        if value not in VALID_STATUSES:
+            raise ValueError(f"Unknown classification status '{value}'")
+        return value
+
+    @field_validator("source")
+    @classmethod
+    def _source_allowed(cls, value: str) -> str:
+        if value not in VALID_SOURCES:
+            raise ValueError(f"Unknown classification source '{value}'")
+        return value
+
+    @field_validator("risk_class")
+    @classmethod
+    def _risk_allowed(cls, value: str) -> str:
+        if value not in VALID_RISK_CLASSES:
+            raise ValueError(f"Unknown risk class '{value}'")
+        return value
+
+    @field_validator("confidence")
+    @classmethod
+    def _confidence_range(cls, value: float) -> float:
+        return max(0.0, min(1.0, float(value)))
 
 
 class TablePolicy(BaseModel):
@@ -43,6 +102,7 @@ class TablePolicy(BaseModel):
     groupable_columns: list[str] = Field(default_factory=list)
     measure_columns: list[str] = Field(default_factory=list)
     columns: list[str] = Field(default_factory=list)
+    column_classifications: dict[str, ColumnClassification] = Field(default_factory=dict)
 
     model_config = {"populate_by_name": True}
 
@@ -133,6 +193,10 @@ class PolicyDocument(BaseModel):
                     "columns": table.columns,
                     "direct_identifiers": table.direct_identifiers,
                     "date_columns": table.date_columns,
+                    "column_classifications": {
+                        name: item.model_dump()
+                        for name, item in table.column_classifications.items()
+                    },
                 }
             )
         prefixes = sorted(

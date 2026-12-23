@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
+from privacy_gateway.policy.classification import classification_for, is_queryable
 from privacy_gateway.policy.models import TablePolicy
 from privacy_gateway.vault.crypto import derive_session_key, hmac_token, patient_date_offset
 from privacy_gateway.vault.store import TokenVault
@@ -27,6 +28,33 @@ def _parse_date(value: Any) -> date | None:
         return date.fromisoformat(text)
     except ValueError:
         return None
+
+
+def _zip3(value: Any) -> Any:
+    if value is None:
+        return None
+    digits = "".join(ch for ch in str(value) if ch.isdigit())
+    if len(digits) < 3:
+        return "000"
+    return digits[:3]
+
+
+def _age_90_plus(value: Any) -> Any:
+    if value is None or value == "":
+        return value
+    try:
+        age = int(float(value))
+    except (TypeError, ValueError):
+        return value
+    return 90 if age > 89 else age
+
+
+def _year_only(value: Any) -> Any:
+    parsed = _parse_date(value)
+    if parsed is None:
+        text = str(value)
+        return text[:4] if len(text) >= 4 and text[:4].isdigit() else None
+    return f"{parsed.year:04d}"
 
 
 def _shift(value: Any, offset: int) -> Any:
@@ -98,7 +126,13 @@ def tokenize_rows(
         out: dict[str, Any] = {}
         for key, value in normalized.items():
             lowered = key.lower()
-            if lowered in identifiers:
+            if not is_queryable(table, key):
+                continue
+            item = classification_for(table, key)
+            action = item.action if item else None
+            if lowered in identifiers or action == "strip":
+                continue
+            if action == "block":
                 continue
             if lowered in entity_map and value is not None:
                 prefix = entity_map[lowered]
@@ -113,7 +147,16 @@ def tokenize_rows(
                 }
                 out[key] = token
                 continue
-            if lowered in date_cols:
+            if action == "zip3":
+                out[key] = _zip3(value)
+                continue
+            if action == "age_90_plus":
+                out[key] = _age_90_plus(value)
+                continue
+            if action == "truncate_year":
+                out[key] = _year_only(value)
+                continue
+            if lowered in date_cols or action == "date_shift":
                 out[key] = _shift(value, offset)
                 continue
             out[key] = value

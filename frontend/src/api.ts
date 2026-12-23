@@ -68,6 +68,22 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ sql, dialect, session_id }),
     }),
+  classificationIdentifiers: () => request<Json>('/api/v1/classification/identifiers'),
+  classificationInventory: () => request<Json>('/api/v1/classification/inventory'),
+  classificationScan: (sample_patterns: boolean) =>
+    request<Json>('/api/v1/classification/scan', {
+      method: 'POST',
+      body: JSON.stringify({ sample_patterns }),
+    }),
+  classificationUpdate: (table: string, column: string, body: Json) =>
+    request<Json>(`/api/v1/classification/columns/${encodeURIComponent(table)}/${encodeURIComponent(column)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  classificationApprove: (body: Json) =>
+    request<Json>('/api/v1/classification/approve', { method: 'POST', body: JSON.stringify(body) }),
+  classificationExport: () => request<Json>('/api/v1/classification/export'),
+  classificationApply: () => request<Json>('/api/v1/classification/apply', { method: 'POST' }),
   exportFile: async (body: Json, format: 'csv' | 'xlsx') => {
     const token = getToken()
     const response = await fetch('/api/v1/export', {

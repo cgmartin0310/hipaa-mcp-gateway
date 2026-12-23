@@ -2,7 +2,7 @@
 
 LLM/agent-agnostic privacy gateway that sits between AI agents and a healthcare PostgreSQL warehouse. It exposes a standard **MCP server** (official MCP Python SDK over Streamable HTTP and SSE) and a **REST API** (Python 3.12 + FastAPI), plus an auth-gated **Human Decode UI**.
 
-The committed warehouse is an **example** synthetic fixture. Schema, tables, columns, entity keys, token prefixes, and `k` all come from the YAML file named by `POLICY_PATH`. No real PHI belongs in this repository.
+The committed warehouse is an **example** synthetic fixture. Schema, tables, columns, entity keys, token prefixes, `k`, and Safe Harbor column classifications all come from the YAML file named by `POLICY_PATH`. No real PHI belongs in this repository.
 
 ## Architecture
 
@@ -28,7 +28,7 @@ AI agent (Claude / Cursor / Grok Bot / custom)
                 │
                 ▼
         Human Decode UI (React)
-        rehydrate tokens · CSV/XLSX · audit · playground
+        rehydrate tokens · CSV/XLSX · audit · playground · classification
 ```
 
 The adapter interface is intentionally small (`execute` / `close`) so another database can be added later. This build ships and verifies PostgreSQL only.
@@ -46,13 +46,56 @@ Row-level operational queries run inside the HIPAA boundary. Direct identifiers 
 ## Bring Your Own Schema
 
 1. Copy `config/example_policy.yaml` to a private path outside this repository.
-2. Edit catalog, allowlisted tables, PHI columns, entity keys, token prefixes, date columns, relative intervals, and per-table `k`.
+2. Edit catalog, allowlisted tables, PHI columns, entity keys, token prefixes, date columns, relative intervals, per-table `k`, and `column_classifications`.
 3. Set `POLICY_PATH` to that private file. Do not commit real schema names if they are sensitive.
 4. Point `POSTGRES_DSN` at a read replica of the matching database.
 5. Apply `sql/postgres_readonly_role.sql` after replacing its placeholders. Grant `SELECT` only on the tables in your policy.
 6. If the warehouse uses quoted mixed-case identifiers, set `quoted_identifiers: true` and write queries with the same quoting, for example `"MemberKey"`. The policy engine matches column names case-insensitively and preserves quoted identifiers in rewritten SQL.
+7. Open **Schema & Classification** in the Decode UI, scan the live PostgreSQL schema, and approve only the exception queue.
 
 The same policy file drives Mode 1, Mode 2, MCP tools, REST responses, and the Decode UI playground queries.
+
+## HIPAA Safe Harbor classifications
+
+Each column can record whether it is PHI, which of the 18 Safe Harbor identifiers it maps to ([45 CFR §164.514(b)(2)](https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-E/section-164.514)), the handling action, review status, confidence, source (`auto` or `human`), rationale, and reviewer metadata.
+
+`column_classifications` is the source of truth. On load, the gateway rebuilds `direct_identifiers`, `date_columns`, `entity_id_columns`, `groupable_columns`, and `measure_columns` from **approved** tags so Mode 1 and Mode 2 cannot drift from the review record. Older policies that only have the original lists still load: those listed columns are treated as approved human tags.
+
+| # | Safe Harbor identifier | Default action |
+| --- | --- | --- |
+| 1 | Names | strip |
+| 2 | Geographic subdivisions smaller than a state | block (State may be grouped; optional 3-digit ZIP) |
+| 3 | Dates and ages over 89 | date-shift; birth/death dates stripped; ages 90+ aggregated |
+| 4 | Telephone numbers | strip |
+| 5 | Fax numbers | strip |
+| 6 | Email addresses | strip |
+| 7 | Social Security numbers | strip |
+| 8 | Medical record numbers | tokenize |
+| 9 | Health plan beneficiary numbers | strip |
+| 10 | Account numbers | strip |
+| 11 | Certificate / license numbers | strip |
+| 12 | Vehicle identifiers and serial numbers | strip |
+| 13 | Device identifiers and serial numbers | strip |
+| 14 | Web URLs | strip |
+| 15 | IP addresses | strip |
+| 16 | Biometric identifiers | block |
+| 17 | Full-face photographs | block |
+| 18 | Any other unique identifying number, characteristic, or code | tokenize |
+
+Handling actions: `strip`, `tokenize`, `date_shift`, `truncate_year`, `allow_state`, `zip3`, `age_90_plus`, `allow_group`, `allow_measure`, `allow`, `block`.
+
+Classification status is `approved`, `needs_review`, or `unclassified`. **Fail closed:** Mode 1 and Mode 2 reject unclassified, `needs_review`, and `block` columns with `POLICY_VIOLATION` until a human approves them. Newly discovered tables and columns appear as `needs_review` and are not silently exposed.
+
+### Automation-first scan and review
+
+1. Sign in to the Decode UI and open **Schema & Classification**.
+2. Run **Scan schema**. The gateway reads PostgreSQL `information_schema` (tables, columns, SQL types) and auto-classifies with in-process name/type heuristics.
+3. Optional **bounded in-VPC pattern sampling** inspects a small `LIMIT`ed row sample inside the gateway process for SSN, email, phone, IP, URL, ZIP, and date-of-birth patterns. Sample values are never sent to an external service, never returned to the UI or agent, and never written to the audit log.
+4. Re-scans preserve existing human-approved tags. New columns stay `needs_review`.
+5. Review the exception queue, set the Safe Harbor category and action, then approve one column or bulk-approve high-confidence suggestions.
+6. **Preview YAML diff** to export the policy. **Save policy** writes `POLICY_PATH` and reloads in-memory state when the file is writable. If the mounted policy is read-only, download the YAML and apply it through change control.
+
+Zero external LLM calls are made with PHI or database values.
 
 ## Repository layout
 
@@ -104,7 +147,7 @@ cd ../frontend
 npm run build
 ```
 
-The suite runs against live PostgreSQL. It covers Mode 1 allow/deny, k-suppression, Mode 2 tokenization and decode, a custom policy with different schema names, vault encryption, audit chain integrity, REST auth, and adversarial SQL bypass attempts.
+The suite runs against live PostgreSQL. It covers Mode 1 allow/deny, k-suppression, Mode 2 tokenization and decode, a custom policy with different schema names, vault encryption, audit chain integrity, REST auth, adversarial SQL bypass attempts, Safe Harbor classification loading, schema scan/re-scan, fail-closed review gates, and YAML export.
 
 ## REST
 
@@ -120,6 +163,13 @@ All `/api/v1/*` routes except login require `Authorization: Bearer <token>`.
 | POST | `/api/v1/export` | human | CSV or XLSX |
 | GET | `/api/v1/audit` | human | Immutable audit log |
 | POST | `/api/v1/playground/*` | human | UI playground |
+| GET | `/api/v1/classification/identifiers` | human | Safe Harbor 18-identifier catalog |
+| GET | `/api/v1/classification/inventory` | human | Column inventory and review KPIs |
+| POST | `/api/v1/classification/scan` | human | Schema scan / re-scan |
+| PATCH | `/api/v1/classification/columns/{table}/{column}` | human | Edit or approve one column |
+| POST | `/api/v1/classification/approve` | human | Single, bulk, or high-confidence approval |
+| GET | `/api/v1/classification/export` | human | YAML policy export and diff |
+| POST | `/api/v1/classification/apply` | human | Save writable policy and reload |
 
 Policy failures return HTTP **403** with `POLICY_VIOLATION` and a reason.
 
@@ -240,7 +290,7 @@ This project never executes that script and never hardcodes database passwords.
 
 ## Security posture
 
-- Fail closed: unknown tables, dialects, and statement shapes are denied.
+- Fail closed: unknown tables, dialects, statement shapes, and unclassified or `needs_review` columns are denied.
 - Mode 1 output cannot include entity keys, direct identifiers, or exact dates named in the policy.
 - Mode 2 output is tokenized; decode is a human, audited action.
 - Quoted mixed-case identifiers are preserved when the policy enables quoting.

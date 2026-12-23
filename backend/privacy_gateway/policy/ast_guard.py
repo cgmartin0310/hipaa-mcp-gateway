@@ -10,6 +10,7 @@ from sqlglot import exp
 from sqlglot.errors import ParseError
 
 from privacy_gateway.errors import PolicyViolation
+from privacy_gateway.policy.classification import is_queryable, query_block_reason
 from privacy_gateway.policy.loader import Policy
 from privacy_gateway.policy.models import TablePolicy
 
@@ -208,7 +209,8 @@ class SqlGuard:
 
         if table.passthrough or not table.phi:
             self._assert_passthrough_select(statement, table)
-            rewritten = statement.sql(dialect=dialect)
+            rewritten_select = self._rewrite_star_to_queryable(statement, table)
+            rewritten = rewritten_select.sql(dialect=dialect)
             return GuardResult(
                 allowed=True,
                 mode="mode1",
@@ -269,12 +271,13 @@ class SqlGuard:
             if not table.mode1:
                 raise PolicyViolation(f"Table {table.table} is not queryable.")
             self._assert_passthrough_select(statement, table)
+            rewritten_select = self._rewrite_star_to_queryable(statement, table)
             return GuardResult(
                 allowed=True,
                 mode="mode2",
                 dialect=dialect,
                 original_sql=sql,
-                rewritten_sql=statement.sql(dialect=dialect),
+                rewritten_sql=rewritten_select.sql(dialect=dialect),
                 table=table,
                 phi=False,
                 passthrough=True,
@@ -295,8 +298,9 @@ class SqlGuard:
         if statement.find(exp.Join):
             raise PolicyViolation("Joins are not allowed.")
         self._assert_columns_known(statement, table, allow_star=True)
+        rewritten_select = self._rewrite_star_to_queryable(statement, table)
         max_rows = self.policy.document.mode2.max_rows
-        limited = self._cap_limit(statement, max_rows)
+        limited = self._cap_limit(rewritten_select, max_rows)
         return GuardResult(
             allowed=True,
             mode="mode2",
@@ -322,6 +326,28 @@ class SqlGuard:
         if statement.find(exp.Join):
             raise PolicyViolation("Joins are not allowed.")
         self._assert_columns_known(statement, table, allow_star=True)
+
+    def _rewrite_star_to_queryable(self, statement: exp.Select, table: TablePolicy) -> exp.Select:
+        stars = [
+            star
+            for star in statement.find_all(exp.Star)
+            if not isinstance(star.parent, exp.Count)
+        ]
+        if not stars:
+            return statement
+        approved = [column for column in table.columns if is_queryable(table, column)]
+        if not approved:
+            raise PolicyViolation(
+                f"Table {table.table} has no approved columns available for query. "
+                "Review Safe Harbor classifications before running SELECT *.",
+                details={"table": table.table},
+            )
+        clone = statement.copy()
+        clone.set(
+            "expressions",
+            [exp.column(column, quoted=True) for column in approved],
+        )
+        return clone
 
     def _assert_phi_mode1_shape(self, statement: exp.Select, rules: Any) -> None:
         if rules.reject_ctes and (statement.args.get("with") or statement.find(exp.With) or statement.find(exp.CTE)):
@@ -373,6 +399,24 @@ class SqlGuard:
                     f"Column '{name}' is not allowlisted on {table.table}.",
                     details={"column": name, "table": table.table},
                 )
+            if name.lower() in known:
+                reason = query_block_reason(table, name)
+                if reason:
+                    item_status = None
+                    classifications = table.column_classifications or {}
+                    for col_name, item in classifications.items():
+                        if col_name.lower() == name.lower():
+                            item_status = item.status
+                            break
+                    raise PolicyViolation(
+                        reason,
+                        details={
+                            "column": name,
+                            "table": table.table,
+                            "status": item_status,
+                            "action": "Review the column in Schema & Classification, then approve it.",
+                        },
+                    )
 
     def _has_aggregate(self, statement: exp.Select) -> bool:
         return any(isinstance(node, exp.AggFunc) for node in statement.walk())

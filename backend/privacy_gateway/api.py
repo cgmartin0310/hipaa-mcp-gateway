@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
 from pydantic import BaseModel, Field
 
-from privacy_gateway.auth import login, require_agent, require_human
+from privacy_gateway.auth import login, require_agent, require_human, require_human_only
 from privacy_gateway.errors import GatewayError
 from privacy_gateway.service import GatewayService
 
@@ -52,6 +52,32 @@ class ExportBody(BaseModel):
     rows: list[dict[str, Any]] = Field(default_factory=list)
     text: str | None = None
     format: str = "csv"
+
+
+class ScanBody(BaseModel):
+    sample_patterns: bool = False
+
+
+class ColumnPatchBody(BaseModel):
+    hipaa: bool | None = None
+    safe_harbor: int | None = None
+    action: str | None = None
+    notes: str | None = None
+    rationale: str | None = None
+    risk_class: str | None = None
+    status: str | None = None
+    approve: bool = False
+
+
+class ApproveItem(BaseModel):
+    table: str
+    column: str
+
+
+class ApproveBody(BaseModel):
+    items: list[ApproveItem] = Field(default_factory=list)
+    high_confidence: bool = False
+    threshold: float = 0.85
 
 
 def _raise(exc: GatewayError) -> None:
@@ -203,6 +229,115 @@ def playground_tokenized(body: QueryBody, actor: str = Depends(require_human)) -
         return get_service().query_tokenized(
             body.sql, dialect=body.dialect, session_id=body.session_id, actor=actor
         )
+    except GatewayError as exc:
+        _raise(exc)
+        raise
+
+
+@router.get("/api/v1/classification/identifiers")
+def classification_identifiers(actor: str = Depends(require_human_only)) -> dict[str, Any]:
+    return get_service().classifications.identifiers()
+
+
+@router.get("/api/v1/classification/inventory")
+def classification_inventory(actor: str = Depends(require_human_only)) -> dict[str, Any]:
+    return get_service().classifications.inventory()
+
+
+@router.post("/api/v1/classification/scan")
+def classification_scan(body: ScanBody, actor: str = Depends(require_human_only)) -> dict[str, Any]:
+    try:
+        return get_service().scan_schema(sample_patterns=body.sample_patterns, actor=actor)
+    except GatewayError as exc:
+        _raise(exc)
+        raise
+
+
+@router.patch("/api/v1/classification/columns/{table_name}/{column_name}")
+def classification_update_column(
+    table_name: str,
+    column_name: str,
+    body: ColumnPatchBody,
+    actor: str = Depends(require_human_only),
+) -> dict[str, Any]:
+    service = get_service()
+    try:
+        updated = service.classifications.update_column(
+            table_name,
+            column_name,
+            body.model_dump(exclude_unset=True),
+            actor=actor,
+            approve=body.approve,
+        )
+        service.replace_policy(service.policy)
+        service.audit.append(
+            event_type="classification_edit",
+            actor=actor,
+            decision="allowed",
+            reason=(
+                f"Updated {table_name}.{column_name} "
+                f"hipaa={updated['hipaa']} safe_harbor={updated['safe_harbor']} "
+                f"action={updated['action']} status={updated['status']}"
+            ),
+        )
+        return updated
+    except GatewayError as exc:
+        _raise(exc)
+        raise
+
+
+@router.post("/api/v1/classification/approve")
+def classification_approve(body: ApproveBody, actor: str = Depends(require_human_only)) -> dict[str, Any]:
+    service = get_service()
+    try:
+        if body.high_confidence:
+            result = service.classifications.approve_high_confidence(actor=actor, threshold=body.threshold)
+        else:
+            result = service.classifications.approve(
+                [item.model_dump() for item in body.items],
+                actor=actor,
+            )
+        service.replace_policy(service.policy)
+        service.audit.append(
+            event_type="classification_approve",
+            actor=actor,
+            decision="allowed",
+            reason=f"Approved {result['count']} column classifications.",
+        )
+        return result
+    except GatewayError as exc:
+        _raise(exc)
+        raise
+
+
+@router.get("/api/v1/classification/export")
+def classification_export(actor: str = Depends(require_human_only)) -> dict[str, Any]:
+    service = get_service()
+    exported = service.classifications.export_yaml()
+    service.audit.append(
+        event_type="classification_export",
+        actor=actor,
+        decision="allowed",
+        reason="Exported classification policy YAML and diff.",
+    )
+    return exported
+
+
+@router.post("/api/v1/classification/apply")
+def classification_apply(actor: str = Depends(require_human_only)) -> dict[str, Any]:
+    service = get_service()
+    try:
+        result = service.classifications.apply(actor=actor)
+        from privacy_gateway.policy.loader import load_policy
+
+        service.replace_policy(load_policy(service.settings.policy_path))
+        service.audit.append(
+            event_type="classification_apply",
+            actor=actor,
+            decision="allowed",
+            reason="Saved updated policy YAML and reloaded in-memory policy.",
+        )
+        return result
     except GatewayError as exc:
         _raise(exc)
         raise

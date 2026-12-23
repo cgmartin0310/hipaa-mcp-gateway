@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { api, clearSession, getToken, getUsername, login, type Json } from './api'
+import { ClassificationConsole } from './Classification'
 
-type View = 'overview' | 'decode' | 'playground' | 'audit'
+type View = 'overview' | 'decode' | 'playground' | 'classification' | 'audit'
 
 type PolicyTable = {
   database: string
@@ -228,6 +229,7 @@ export default function App() {
     overview: { title: 'Control plane', subtitle: 'Policy-driven warehouse access · fail-closed allowlist' },
     decode: { title: 'Human decode', subtitle: `Rehydrate ${tokenHint} tokens for authorized staff` },
     playground: { title: 'Query playground', subtitle: 'Exercise Mode 1 aggregates and Mode 2 tokenization' },
+    classification: { title: 'Schema & Classification', subtitle: 'Safe Harbor review queue · fail-closed until approved' },
     audit: { title: 'Immutable audit', subtitle: 'Append-only hash chain · no raw PHI in log text' },
   }
 
@@ -247,6 +249,7 @@ export default function App() {
               ['overview', 'Overview'],
               ['decode', 'Decode sessions'],
               ['playground', 'Playground'],
+              ['classification', 'Schema & Classification'],
               ['audit', 'Audit log'],
             ] as Array<[View, string]>
           ).map(([id, label]) => (
@@ -408,6 +411,8 @@ export default function App() {
             </section>
           </div>
         ) : null}
+
+        {view === 'classification' ? <ClassificationConsole onError={setError} /> : null}
 
         {view === 'audit' ? (
           <section className="card">

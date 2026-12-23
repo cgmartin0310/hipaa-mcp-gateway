@@ -67,6 +67,63 @@ class PostgresAdapter:
     def close(self) -> None:
         return None
 
+    def introspect_schema(self, schema_name: str) -> list[dict[str, Any]]:
+        """Return tables/columns/types from information_schema. No row values."""
+        sql = """
+            SELECT table_schema, table_name, column_name, data_type, udt_name, ordinal_position
+            FROM information_schema.columns
+            WHERE table_schema = %s
+            ORDER BY table_name, ordinal_position
+        """
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(sql, (schema_name,))
+                rows = cur.fetchall()
+        discovered: list[dict[str, Any]] = []
+        for row in rows:
+            discovered.append(
+                {
+                    "schema": row["table_schema"],
+                    "table": row["table_name"],
+                    "column": row["column_name"],
+                    "data_type": row["data_type"],
+                    "udt_name": row["udt_name"],
+                    "ordinal_position": row["ordinal_position"],
+                }
+            )
+        return discovered
+
+    def sample_pattern_counts(
+        self,
+        schema_name: str,
+        table_name: str,
+        column_name: str,
+        *,
+        limit: int = 20,
+    ) -> dict[str, int]:
+        """Bounded in-process pattern scan. Returns match counts only, never values."""
+        from privacy_gateway.classify.patterns import count_patterns
+
+        schema_ident = _quote_ident(schema_name)
+        table_ident = _quote_ident(table_name)
+        column_ident = _quote_ident(column_name)
+        sql = (
+            f"SELECT {column_ident} AS value FROM {schema_ident}.{table_ident} "
+            f"WHERE {column_ident} IS NOT NULL LIMIT %s"
+        )
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(sql, (int(limit),))
+                rows = cur.fetchall()
+        values = [row["value"] for row in rows]
+        counts = count_patterns(values)
+        counts["sampled"] = len(values)
+        return counts
+
+
+def _quote_ident(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
 
 def quote_policy_relations(sql: str, relations: list[tuple[str, str]]) -> str:
     """Quote schema.table pairs so Postgres preserves policy identifier case."""

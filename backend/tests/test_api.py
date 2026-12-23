@@ -80,3 +80,41 @@ def test_rest_gateway_and_decode_ui_flow():
         with ThreadPoolExecutor(8) as pool:
             statuses = list(pool.map(hit, paths))
         assert statuses == [200] * len(paths)
+
+        assert client.get("/api/v1/classification/inventory").status_code == 401
+        assert client.get(
+            "/api/v1/classification/inventory",
+            headers={"Authorization": "Bearer test-agent-token"},
+        ).status_code == 403
+        identifiers = client.get("/api/v1/classification/identifiers", headers=headers)
+        assert identifiers.status_code == 200
+        assert len(identifiers.json()["identifiers"]) == 18
+        inventory = client.get("/api/v1/classification/inventory", headers=headers)
+        assert inventory.status_code == 200
+        assert inventory.json()["kpis"]["total_columns"] > 0
+        scan = client.post(
+            "/api/v1/classification/scan",
+            headers=headers,
+            json={"sample_patterns": False},
+        )
+        assert scan.status_code == 200, scan.text
+        patch = client.patch(
+            "/api/v1/classification/columns/PATIENT/Gender",
+            headers=headers,
+            json={"hipaa": True, "action": "allow_group", "notes": "reviewed", "approve": True},
+        )
+        assert patch.status_code == 200, patch.text
+        bulk = client.post(
+            "/api/v1/classification/approve",
+            headers=headers,
+            json={"items": [{"table": "PATIENT", "column": "ClinicId"}]},
+        )
+        assert bulk.status_code == 200
+        exported = client.get("/api/v1/classification/export", headers=headers)
+        assert exported.status_code == 200
+        assert "column_classifications" in exported.json()["yaml"]
+        audit_after = client.get("/api/v1/audit", headers=headers)
+        assert audit_after.json()["chain_valid"] is True
+        types = {event["event_type"] for event in audit_after.json()["events"]}
+        assert "classification_scan" in types
+        assert "classification_export" in types
