@@ -61,7 +61,7 @@ def query_tokenized(sql: str, dialect: str = "snowflake", session_id: str | None
         return _error(exc)
 
 
-@mcp.resource("policy://boomreporting")
+@mcp.resource("policy://clinic_dw")
 def policy_resource() -> str:
     """Fail-closed allowlist summary."""
     return json.dumps(_svc().list_schemas(), indent=2)

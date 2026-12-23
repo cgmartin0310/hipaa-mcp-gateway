@@ -37,7 +37,7 @@ class Policy:
             sch_ok = denied.schema_name == "*" or _norm(denied.schema_name) == sch or not sch
             tbl_ok = denied.table == "*" or _norm(denied.table) == tbl
             # If the query omitted database/schema, still match on table name for
-            # explicitly named blocked tables, and match NEMSIS when database is NEMSIS.
+            # explicitly named blocked tables, and match EXTERNAL_RECORDS when database is EXTERNAL_RECORDS.
             if denied.table == "*" and denied.schema_name == "*":
                 if db and _norm(denied.database) == db:
                     return denied

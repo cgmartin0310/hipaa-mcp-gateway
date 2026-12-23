@@ -18,9 +18,9 @@ COPY sql /app/sql
 WORKDIR /app/backend
 RUN mkdir -p /app/data && chown -R gateway:gateway /app
 USER gateway
-ENV POLICY_PATH=/app/config/boomreporting.yaml \
+ENV POLICY_PATH=/app/config/schema_policy.yaml \
     DATA_DIR=/app/data \
-    DUCKDB_PATH=/app/data/synthetic_boom.duckdb \
+    DUCKDB_PATH=/app/data/synthetic_clinic.duckdb \
     VAULT_SQLITE_PATH=/app/data/vault.sqlite \
     AUDIT_SQLITE_PATH=/app/data/audit.sqlite \
     GATEWAY_HOST=0.0.0.0 \

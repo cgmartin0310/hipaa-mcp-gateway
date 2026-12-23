@@ -4,14 +4,14 @@ services:
     environment:
       POSTGRES_USER: gateway
       POSTGRES_PASSWORD: gateway
-      POSTGRES_DB: boomreporting
+      POSTGRES_DB: clinic_dw
     volumes:
       - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
       - pgdata:/var/lib/postgresql/data
     ports:
       - "5432:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U gateway -d boomreporting"]
+      test: ["CMD-SHELL", "pg_isready -U gateway -d clinic_dw"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -35,13 +35,13 @@ services:
       - .env.example
     environment:
       DATABASE_ADAPTER: postgres
-      POSTGRES_DSN: postgresql://gateway:gateway@postgres:5432/boomreporting
+      POSTGRES_DSN: postgresql://gateway:gateway@postgres:5432/clinic_dw
       POSTGRES_STATEMENT_TIMEOUT_MS: "15000"
       VAULT_BACKEND: postgres
       VAULT_POSTGRES_DSN: postgresql://gateway:gateway@postgres:5432/gateway_vault
       VAULT_REDIS_URL: redis://redis:6379/0
       AUDIT_SQLITE_PATH: /app/data/audit.sqlite
-      POLICY_PATH: /app/config/boomreporting.yaml
+      POLICY_PATH: /app/config/schema_policy.yaml
       CORS_ORIGINS: http://localhost:8080,http://localhost:5173
       MCP_ALLOWED_HOSTS: localhost:*,127.0.0.1:*,gateway:*,gateway:8000
       MCP_ALLOWED_ORIGINS: http://localhost:*,http://127.0.0.1:*,http://localhost:8080

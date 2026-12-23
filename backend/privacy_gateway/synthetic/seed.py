@@ -16,13 +16,13 @@ FIRST_NAMES = [
 ]
 LAST_NAMES = [
     "Quill", "Hale", "Pines", "North", "Ellis", "Brook", "Vale", "Hart",
-    "Cole", "West", "Lane", "Frost", "Reed", "Shaw", "Blair", "Keene",
+    "Cole", "West", "Lane", "Frost", "Reed", "Shaw", "Hollis", "Keene",
 ]
 
-CLINICS = ["CLN-NORTH", "CLN-EAST", "CLN-WEST"]
+CLINICS = ["Clinic North", "Clinic South", "Riverview"]
 SERVICES = ["SLP", "OT", "PT", "FEEDING"]
 STATUSES = ["Completed", "Cancelled", "NoShow", "Scheduled"]
-PAYERS = ["Medicaid", "Commercial", "CHIP"]
+PAYERS = ["Northwind Health", "HarborCare Plan", "Summit Medicaid"]
 DENIALS = [None, None, None, "AuthMissing", "Coding", "Eligibility"]
 
 
@@ -53,8 +53,8 @@ def generate_rows(as_of: date | None = None) -> dict[str, list[dict[str, Any]]]:
                 "Email": f"{first.lower()}.{last.lower()}{i}@example.test",
                 "Address": f"{100 + i} Synthetic Oak Ave",
                 "City": "Exampleville",
-                "State": "TX",
-                "Zip": f"750{i:02d}",
+                "State": "EX",
+                "Zip": f"000{i:02d}",
                 "Gender": "F" if i % 2 == 0 else "M",
                 "ClinicId": clinic,
                 "InsuranceType": PAYERS[i % len(PAYERS)],
@@ -200,7 +200,7 @@ def generate_rows(as_of: date | None = None) -> dict[str, list[dict[str, Any]]]:
         "OPENSLOTS": openslots,
         "RATES": rates,
         "EMPLOYEES": employees,
-        "AOT_CST_LEGACY_APPOINTMENTS": legacy,
+        "LEGACY_APPOINTMENTS": legacy,
     }
 
 
@@ -316,7 +316,7 @@ TABLE_DDL = {
             "SSN" VARCHAR
         )
     ''',
-    "AOT_CST_LEGACY_APPOINTMENTS": '''
+    "LEGACY_APPOINTMENTS": '''
         CREATE TABLE {fq} (
             "AppointmentId" VARCHAR,
             "PatientId" VARCHAR,
@@ -349,26 +349,26 @@ def seed_duckdb(path: str | Path, *, as_of: date | None = None) -> None:
         catalog_path.unlink()
     con = duckdb.connect(str(db_path))
     try:
-        con.execute(f"ATTACH '{catalog_path.as_posix()}' AS BOOMREPORTING")
-        con.execute("CREATE SCHEMA BOOMREPORTING.PREP")
-        con.execute("CREATE SCHEMA BOOMREPORTING.PUBLIC")
+        con.execute(f"ATTACH '{catalog_path.as_posix()}' AS CLINIC_DW")
+        con.execute("CREATE SCHEMA CLINIC_DW.PREP")
+        con.execute("CREATE SCHEMA CLINIC_DW.HR")
         rows = generate_rows(as_of)
         for table, ddl in TABLE_DDL.items():
-            schema = "PUBLIC" if table == "EMPLOYEES" else "PREP"
-            fq = f'BOOMREPORTING.{schema}."{table}"' if table != table.upper() else f"BOOMREPORTING.{schema}.{table}"
-            fq = f"BOOMREPORTING.{schema}.{table}"
+            schema = "HR" if table == "EMPLOYEES" else "PREP"
+            fq = f'CLINIC_DW.{schema}."{table}"' if table != table.upper() else f"CLINIC_DW.{schema}.{table}"
+            fq = f"CLINIC_DW.{schema}.{table}"
             con.execute(ddl.format(fq=fq))
             sql, values = _insert_sql(fq, rows[table])
             if sql:
                 con.executemany(sql, values)
-        # NEMSIS decoy catalog
-        nemsis_path = db_path.with_suffix(".nemsis.duckdb")
-        if nemsis_path.exists():
-            nemsis_path.unlink()
-        con.execute(f"ATTACH '{nemsis_path.as_posix()}' AS NEMSIS")
-        con.execute("CREATE SCHEMA NEMSIS.PREP")
-        con.execute('CREATE TABLE NEMSIS.PREP.EVENTS ("EventId" VARCHAR, "PatientName" VARCHAR)')
-        con.execute("INSERT INTO NEMSIS.PREP.EVENTS VALUES ('EVT-1', 'Synthetic Decoy')")
+        # EXTERNAL_RECORDS decoy catalog
+        external_records_path = db_path.with_suffix(".external_records.duckdb")
+        if external_records_path.exists():
+            external_records_path.unlink()
+        con.execute(f"ATTACH '{external_records_path.as_posix()}' AS EXTERNAL_RECORDS")
+        con.execute("CREATE SCHEMA EXTERNAL_RECORDS.PREP")
+        con.execute('CREATE TABLE EXTERNAL_RECORDS.PREP.EVENTS ("EventId" VARCHAR, "PatientName" VARCHAR)')
+        con.execute("INSERT INTO EXTERNAL_RECORDS.PREP.EVENTS VALUES ('EVT-1', 'Synthetic Decoy')")
     finally:
         con.close()
 
@@ -378,7 +378,7 @@ def seed_postgres_sql() -> str:
     rows = generate_rows()
     statements = [
         "CREATE SCHEMA IF NOT EXISTS prep;",
-        "CREATE SCHEMA IF NOT EXISTS public;",
+        "CREATE SCHEMA IF NOT EXISTS hr;",
     ]
     pg_ddl = {
         "PATIENT": '''
@@ -436,19 +436,19 @@ def seed_postgres_sql() -> str:
             );
         ''',
         "EMPLOYEES": '''
-            CREATE TABLE IF NOT EXISTS public."EMPLOYEES" (
+            CREATE TABLE IF NOT EXISTS hr."EMPLOYEES" (
                 "EmployeeId" TEXT, "EmployeeName" TEXT, "SSN" TEXT
             );
         ''',
-        "AOT_CST_LEGACY_APPOINTMENTS": '''
-            CREATE TABLE IF NOT EXISTS prep."AOT_CST_LEGACY_APPOINTMENTS" (
+        "LEGACY_APPOINTMENTS": '''
+            CREATE TABLE IF NOT EXISTS prep."LEGACY_APPOINTMENTS" (
                 "AppointmentId" TEXT, "PatientId" TEXT, "ApptDate" DATE
             );
         ''',
     }
     statements.extend(pg_ddl.values())
     for table, table_rows in rows.items():
-        schema = "public" if table == "EMPLOYEES" else "prep"
+        schema = "hr" if table == "EMPLOYEES" else "prep"
         fq = f'{schema}."{table}"'
         statements.append(f"TRUNCATE {fq};")
         if not table_rows:

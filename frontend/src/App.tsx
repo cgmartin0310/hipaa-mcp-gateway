@@ -4,11 +4,11 @@ import { api, clearSession, getToken, getUsername, login, type Json } from './ap
 type View = 'overview' | 'decode' | 'playground' | 'audit'
 
 const SAMPLE_MODE1 = `SELECT "Status", COUNT(*) AS n
-FROM BOOMREPORTING.PREP.APPOINTMENT
+FROM CLINIC_DW.PREP.APPOINTMENT
 GROUP BY "Status"`
 
 const SAMPLE_MODE2 = `SELECT "AppointmentId", "PatientId", "DateOfService", "Status", "PaidDate", "DenialReason"
-FROM BOOMREPORTING.PREP.APPOINTMENT
+FROM CLINIC_DW.PREP.APPOINTMENT
 WHERE "Status" = 'Completed'`
 
 function asRows(value: unknown): Json[] {
@@ -180,7 +180,7 @@ export default function App() {
   }
 
   const titles: Record<View, { title: string; subtitle: string }> = {
-    overview: { title: 'Control plane', subtitle: 'Synthetic Boom reporting bed · fail-closed policy' },
+    overview: { title: 'Control plane', subtitle: 'Synthetic clinic reporting bed · fail-closed policy' },
     decode: { title: 'Human decode', subtitle: 'Rehydrate PAT_ / APT_ tokens for authorized staff' },
     playground: { title: 'Query playground', subtitle: 'Exercise Mode 1 aggregates and Mode 2 tokenization' },
     audit: { title: 'Immutable audit', subtitle: 'Append-only hash chain · no raw PHI in log text' },

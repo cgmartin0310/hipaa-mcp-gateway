@@ -10,14 +10,14 @@ def test_rest_gateway_and_decode_ui_flow():
         assert client.get("/health").json()["status"] == "ok"
         denied = client.post(
             "/api/v1/query/aggregate",
-            json={"sql": 'SELECT "Status", COUNT(*) FROM BOOMREPORTING.PREP.APPOINTMENT GROUP BY "Status"'},
+            json={"sql": 'SELECT "Status", COUNT(*) FROM CLINIC_DW.PREP.APPOINTMENT GROUP BY "Status"'},
         )
         assert denied.status_code == 401
         ok = client.post(
             "/api/v1/query/aggregate",
             headers={"Authorization": "Bearer test-agent-token"},
             json={
-                "sql": 'SELECT "Status", COUNT(*) FROM BOOMREPORTING.PREP.APPOINTMENT GROUP BY "Status"',
+                "sql": 'SELECT "Status", COUNT(*) FROM CLINIC_DW.PREP.APPOINTMENT GROUP BY "Status"',
                 "dialect": "snowflake",
             },
         )
@@ -27,7 +27,7 @@ def test_rest_gateway_and_decode_ui_flow():
         blocked = client.post(
             "/api/v1/query/aggregate",
             headers={"Authorization": "Bearer test-agent-token"},
-            json={"sql": "SELECT * FROM BOOMREPORTING.PUBLIC.EMPLOYEES", "dialect": "snowflake"},
+            json={"sql": "SELECT * FROM CLINIC_DW.HR.EMPLOYEES", "dialect": "snowflake"},
         )
         assert blocked.status_code == 403
         assert blocked.json()["detail"]["error"] == "POLICY_VIOLATION"
@@ -47,7 +47,7 @@ def test_rest_gateway_and_decode_ui_flow():
             "/api/v1/playground/tokenized",
             headers=headers,
             json={
-                "sql": 'SELECT "PatientId", "Status" FROM BOOMREPORTING.PREP.APPOINTMENT',
+                "sql": 'SELECT "PatientId", "Status" FROM CLINIC_DW.PREP.APPOINTMENT',
                 "dialect": "snowflake",
             },
         )

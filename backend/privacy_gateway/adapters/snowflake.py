@@ -1,4 +1,4 @@
-"""Snowflake adapter using BOT_ANALYST_SVC. Credentials come from the environment."""
+"""Snowflake adapter using GATEWAY_READONLY_SVC. Credentials come from the environment."""
 
 from __future__ import annotations
 
@@ -14,10 +14,10 @@ class SnowflakeAdapter:
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        if settings.snowflake_role != "BOT_ANALYST_SVC":
+        if settings.snowflake_role != "GATEWAY_READONLY_SVC":
             raise GatewayError(
                 "CONFIG_ERROR",
-                "Snowflake adapter must use the dedicated BOT_ANALYST_SVC role.",
+                "Snowflake adapter must use the dedicated GATEWAY_READONLY_SVC role.",
             )
         if not settings.snowflake_password and not settings.snowflake_private_key_path:
             raise GatewayError(

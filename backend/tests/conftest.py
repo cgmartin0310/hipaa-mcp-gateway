@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 @pytest.fixture(scope="session", autouse=True)
 def _env(tmp_path_factory):
     data = tmp_path_factory.mktemp("gateway-data")
-    os.environ["POLICY_PATH"] = str(ROOT / "config" / "boomreporting.yaml")
+    os.environ["POLICY_PATH"] = str(ROOT / "config" / "schema_policy.yaml")
     os.environ["DATABASE_ADAPTER"] = "duckdb"
     os.environ["DUCKDB_PATH"] = str(data / "synthetic.duckdb")
     os.environ["VAULT_BACKEND"] = "sqlite"
@@ -33,7 +33,7 @@ def _env(tmp_path_factory):
 def policy():
     from privacy_gateway.policy.loader import load_policy
 
-    return load_policy(ROOT / "config" / "boomreporting.yaml")
+    return load_policy(ROOT / "config" / "schema_policy.yaml")
 
 
 @pytest.fixture()
@@ -53,7 +53,7 @@ def service(tmp_path):
     from privacy_gateway.vault.store import TokenVault
 
     settings = Settings(
-        policy_path=str(ROOT / "config" / "boomreporting.yaml"),
+        policy_path=str(ROOT / "config" / "schema_policy.yaml"),
         database_adapter="duckdb",
         duckdb_path=str(tmp_path / "synthetic.duckdb"),
         vault_backend="sqlite",

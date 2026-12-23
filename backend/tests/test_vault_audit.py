@@ -9,7 +9,7 @@ def test_aes_gcm_roundtrip():
 
 def test_vault_ttl_and_encryption_at_rest(service, tmp_path):
     result = service.query_tokenized(
-        'SELECT "PatientId" FROM BOOMREPORTING.PREP.PATIENT',
+        'SELECT "PatientId" FROM CLINIC_DW.PREP.PATIENT',
         dialect="snowflake",
     )
     raw = (tmp_path / "vault.sqlite").read_bytes()
@@ -21,12 +21,12 @@ def test_vault_ttl_and_encryption_at_rest(service, tmp_path):
 
 def test_audit_has_no_raw_phi_and_chain_holds(service):
     service.query_aggregate(
-        'SELECT "Status", COUNT(*) FROM BOOMREPORTING.PREP.APPOINTMENT GROUP BY "Status"',
+        'SELECT "Status", COUNT(*) FROM CLINIC_DW.PREP.APPOINTMENT GROUP BY "Status"',
         dialect="snowflake",
     )
     try:
         service.query_aggregate(
-            'SELECT * FROM BOOMREPORTING.PUBLIC.EMPLOYEES',
+            'SELECT * FROM CLINIC_DW.HR.EMPLOYEES',
             dialect="snowflake",
         )
     except Exception:

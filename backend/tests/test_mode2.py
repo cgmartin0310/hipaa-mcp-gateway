@@ -3,7 +3,7 @@ def test_mode2_tokenizes_and_strips_identifiers(service):
         '''
         SELECT "AppointmentId", "PatientId", "PatientFirstName", "PatientLastName",
                "DateOfService", "Status", "PaidDate", "DenialReason"
-        FROM BOOMREPORTING.PREP.APPOINTMENT
+        FROM CLINIC_DW.PREP.APPOINTMENT
         WHERE "Status" = 'Completed'
         ''',
         dialect="snowflake",
@@ -22,7 +22,7 @@ def test_mode2_tokenizes_and_strips_identifiers(service):
 
 
 def test_mode2_consistent_tokens_within_session(service):
-    sql = 'SELECT "PatientId", "DateOfService" FROM BOOMREPORTING.PREP.APPOINTMENT'
+    sql = 'SELECT "PatientId", "DateOfService" FROM CLINIC_DW.PREP.APPOINTMENT'
     first = service.query_tokenized(sql, dialect="snowflake")
     second = service.query_tokenized(sql, dialect="snowflake", session_id=first["session_id"])
     map1 = {(r["PatientId"], r["DateOfService"]) for r in first["rows"]}
@@ -32,7 +32,7 @@ def test_mode2_consistent_tokens_within_session(service):
 
 def test_mode2_decode_restores_identity(service):
     result = service.query_tokenized(
-        'SELECT "PatientId", "PatientFirstName", "CreatedDate" FROM BOOMREPORTING.PREP.PATIENT',
+        'SELECT "PatientId", "PatientFirstName", "CreatedDate" FROM CLINIC_DW.PREP.PATIENT',
         dialect="snowflake",
     )
     token = result["rows"][0]["PatientId"]
@@ -44,7 +44,7 @@ def test_mode2_decode_restores_identity(service):
     assert session_only["decoded_rows"]
     assert session_only["decoded_rows"][0]["PatientFirstName"]
     original = service.adapter.execute(
-        'SELECT "PatientId", "CreatedDate" FROM BOOMREPORTING.PREP.PATIENT'
+        'SELECT "PatientId", "CreatedDate" FROM CLINIC_DW.PREP.PATIENT'
     )[1]
     decoded_dates = {row["PatientId"]: str(row["CreatedDate"])[:10] for row in session_only["decoded_rows"]}
     original_dates = {row["PatientId"] if "PatientId" in row else row.get("PATIENTID"): str(row.get("CreatedDate") or row.get("CREATEDDATE"))[:10] for row in original}
@@ -67,4 +67,4 @@ def test_mode2_blocks_employees(service):
     import pytest
 
     with pytest.raises(PolicyViolation):
-        service.query_tokenized('SELECT * FROM BOOMREPORTING.PUBLIC.EMPLOYEES', dialect="snowflake")
+        service.query_tokenized('SELECT * FROM CLINIC_DW.HR.EMPLOYEES', dialect="snowflake")

@@ -2,7 +2,7 @@
 
 LLM/agent-agnostic privacy gateway that sits between AI agents and healthcare databases. It exposes a standard **MCP server** (official MCP Python SDK over Streamable HTTP and SSE) and a **REST API** (Python 3.12 + FastAPI), plus an auth-gated **Human Decode UI**.
 
-The local stack runs entirely on **synthetic** pediatric therapy data shaped like `BOOMREPORTING.PREP`. No real PHI and no live Snowflake credentials belong in this repository.
+The local stack runs entirely on **synthetic** pediatric therapy data shaped like `CLINIC_DW.PREP`. No real PHI and no live Snowflake credentials belong in this repository.
 
 ## Architecture
 
@@ -24,8 +24,8 @@ AI agent (Claude / Cursor / Grok Bot / custom)
      ┌──────────┼──────────────┐
      ▼          ▼              ▼
  Snowflake   Postgres       DuckDB synthetic
- BOT_ANALYST replica        local / CI fixture
- _SVC
+ readonly    replica        local / CI fixture
+ role
                 │
                 ▼
         Human Decode UI (React)
@@ -37,7 +37,7 @@ PHI tables (`APPOINTMENT`, `PATIENT`, `REFERRAL`, `WAITLIST`) accept only approv
 
 Non-PHI tables (`UTILIZATION`, `OPENSLOTS`, `RATES`) allow read-only `SELECT` without k-anonymity rewriting.
 
-Anything not on the allowlist is denied, including `BOOMREPORTING.PUBLIC.EMPLOYEES`, `NEMSIS.PREP.*`, and `BOOMREPORTING.PREP.AOT_CST_LEGACY_APPOINTMENTS`.
+Anything not on the allowlist is denied, including `CLINIC_DW.HR.EMPLOYEES`, `EXTERNAL_RECORDS.PREP.*`, and `CLINIC_DW.PREP.LEGACY_APPOINTMENTS`.
 
 ### Mode 2 — Tokenize + Date-Shift Vault
 Row-level operational queries run inside the HIPAA boundary. Direct identifiers are stripped. Entity IDs become per-session tokens (`PAT_…`, `APT_…`, `REF_…`, `WLT_…`). Dates shift by a consistent per-patient offset of ±15 to ±60 days. Relative intervals (`days_since_dos`, `days_open`, `days_to_pay`, …) are computed from the real dates before shifting. Mappings live in an AES-256-GCM vault with per-session keys and a configurable TTL (default 24 hours).
@@ -46,10 +46,10 @@ Row-level operational queries run inside the HIPAA boundary. Direct identifiers 
 
 | Path | Purpose |
 | --- | --- |
-| `config/boomreporting.yaml` | Fail-closed schema policy |
+| `config/schema_policy.yaml` | Fail-closed schema policy |
 | `backend/` | FastAPI + MCP + policy engine + adapters |
 | `frontend/` | React Decode UI |
-| `sql/snowflake_bot_analyst_svc.sql` | Admin-reviewed Snowflake grants (**do not auto-execute**) |
+| `sql/snowflake_readonly_role.sql` | Admin-reviewed Snowflake grants (**do not auto-execute**) |
 | `docker-compose.yml` | Gateway, Postgres vault + synthetic DB, Redis, Decode UI |
 
 ## Local run (synthetic DuckDB)
@@ -116,7 +116,7 @@ Example:
 curl -s http://localhost:8000/api/v1/query/aggregate \
   -H "Authorization: Bearer $GATEWAY_API_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"dialect":"snowflake","sql":"SELECT \"Status\", COUNT(*) AS n FROM BOOMREPORTING.PREP.APPOINTMENT GROUP BY \"Status\""}'
+  -d '{"dialect":"snowflake","sql":"SELECT \"Status\", COUNT(*) AS n FROM CLINIC_DW.PREP.APPOINTMENT GROUP BY \"Status\""}'
 ```
 
 ## MCP client setup
@@ -171,11 +171,11 @@ Tools:
 Point the client at the Streamable HTTP URL and attach the same bearer header. A custom Python client can use the official SDK:
 
 ```python
-import httpx2
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from mcp.shared._httpx_utils import create_mcp_http_client
 
-http = httpx2.AsyncClient(headers={"Authorization": "Bearer <GATEWAY_API_TOKEN>"})
+http = create_mcp_http_client(headers={"Authorization": "Bearer <GATEWAY_API_TOKEN>"})
 async with streamable_http_client("http://localhost:8000/mcp", http_client=http) as (read, write, _):
     async with ClientSession(read, write) as session:
         await session.initialize()
@@ -191,7 +191,7 @@ docker compose up --build
 
 - Decode UI: http://localhost:8080
 - Gateway: http://localhost:8000
-- Postgres synthetic `boomreporting` + `gateway_vault`
+- Postgres synthetic `clinic_dw` + `gateway_vault`
 - Redis available for `VAULT_BACKEND=redis`
 
 Compose defaults the gateway to the Postgres adapter with `default_transaction_read_only=on` and a 15s `statement_timeout`.
@@ -202,23 +202,23 @@ Validate the file without starting services:
 docker compose config
 ```
 
-## Snowflake `BOT_ANALYST_SVC` (script only)
+## Snowflake `GATEWAY_READONLY_SVC` (script only)
 
-`sql/snowflake_bot_analyst_svc.sql` creates a `TYPE = SERVICE` user and read-only role for account **UF96278** (Azure East US 2, Standard Edition). An administrator must:
+`sql/snowflake_readonly_role.sql` creates a `TYPE = SERVICE` user and read-only role for account **<SNOWFLAKE_ACCOUNT>** (a HIPAA-eligible Azure or AWS region, Standard Edition). An administrator must:
 
 1. Review the script.
-2. Replace `RSA_PUBLIC_KEY`.
+2. Replace `<RSA_PUBLIC_KEY>`.
 3. Apply it as `ACCOUNTADMIN`.
-4. Confirm `SHOW GRANTS TO ROLE BOT_ANALYST_SVC` lists only the seven `BOOMREPORTING.PREP` tables.
+4. Confirm `SHOW GRANTS TO ROLE GATEWAY_READONLY_SVC` lists only the seven `CLINIC_DW.PREP` tables.
 
 This project never executes that script and never hardcodes Snowflake secrets. Set `SNOWFLAKE_*` environment variables and `DATABASE_ADAPTER=snowflake` only in the HIPAA VPC.
 
-## VPC deployment notes (Azure East US 2 or AWS HIPAA)
+## VPC deployment notes (HIPAA-eligible Azure or AWS)
 
 - Place the gateway, vault Postgres/Redis, and Decode UI in private subnets. No public warehouse ingress.
 - Terminate TLS at the load balancer or ingress. Restrict MCP/REST to the agent subnet and Decode UI to staff SSO later (MVP bearer/login is swappable).
 - Store `VAULT_MASTER_KEY`, `GATEWAY_API_TOKEN`, and Snowflake key material in the cloud secret manager. Rotate the vault master key only with a planned re-key; sessions are ephemeral.
-- Use a Snowflake private link / Azure Private Endpoint to `UF96278` in East US 2. Attach a network policy so `BOT_ANALYST_SVC` accepts traffic only from the gateway subnet.
+- Use a Snowflake private link / Azure Private Endpoint to `<SNOWFLAKE_ACCOUNT>` in a HIPAA-eligible region. Attach a network policy so `GATEWAY_READONLY_SVC` accepts traffic only from the gateway subnet.
 - Postgres adapter must target a **read replica**. The adapter forces read-only sessions and `statement_timeout`.
 - Enable disk encryption, VPC flow logs, and audit log shipping. The application audit log is append-only and stores redacted SQL, never raw PHI values.
 - Set `MCP_ALLOWED_HOSTS` / `MCP_ALLOWED_ORIGINS` to the real gateway hostname or Streamable HTTP returns `421`.
@@ -229,5 +229,5 @@ This project never executes that script and never hardcodes Snowflake secrets. S
 - Fail closed: unknown tables, dialects, and statement shapes are denied.
 - Mode 1 output cannot include patient IDs, direct identifiers, or exact dates.
 - Mode 2 output is tokenized; decode is a human, audited action.
-- Quoted mixed-case Boom identifiers (`"ApptDate"`, `"PatientId"`) are preserved.
+- Quoted mixed-case warehouse identifiers (`"ApptDate"`, `"PatientId"`) are preserved.
 - Zero real PHI in fixtures: names, phones (`555-01xx`), and emails (`@example.test`) are invented.

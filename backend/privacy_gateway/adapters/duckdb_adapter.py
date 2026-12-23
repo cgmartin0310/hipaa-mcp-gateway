@@ -1,4 +1,4 @@
-"""Synthetic DuckDB adapter using BOOMREPORTING.PREP quoted identifiers."""
+"""Synthetic DuckDB adapter using CLINIC_DW.PREP quoted identifiers."""
 
 from __future__ import annotations
 
@@ -29,11 +29,11 @@ class DuckDBAdapter:
                 "SELECT catalog_name FROM information_schema.schemata"
             ).fetchall()
         }
-        if "BOOMREPORTING" not in attached:
-            self._con.execute(f"ATTACH '{catalog_path.as_posix()}' AS BOOMREPORTING")
-        nemsis_path = self.path.with_suffix(".nemsis.duckdb")
-        if nemsis_path.exists() and "NEMSIS" not in attached:
-            self._con.execute(f"ATTACH '{nemsis_path.as_posix()}' AS NEMSIS")
+        if "CLINIC_DW" not in attached:
+            self._con.execute(f"ATTACH '{catalog_path.as_posix()}' AS CLINIC_DW")
+        external_records_path = self.path.with_suffix(".external_records.duckdb")
+        if external_records_path.exists() and "EXTERNAL_RECORDS" not in attached:
+            self._con.execute(f"ATTACH '{external_records_path.as_posix()}' AS EXTERNAL_RECORDS")
         # Keep attached synthetic catalogs readable; queries themselves cannot ATTACH
         # because the AST guard allows only a single SELECT.
 

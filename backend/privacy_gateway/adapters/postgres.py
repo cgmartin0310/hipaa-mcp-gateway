@@ -59,9 +59,9 @@ class PostgresAdapter:
 
 
 def rewrite_three_part_names(sql: str) -> str:
-    """Map BOOMREPORTING.PREP.TABLE to PREP.TABLE for a boomreporting database."""
+    """Map CLINIC_DW.PREP.TABLE to PREP.TABLE for a clinic_dw database."""
     return (
-        sql.replace("BOOMREPORTING.PREP.", "PREP.")
-        .replace("boomreporting.prep.", "prep.")
-        .replace('"BOOMREPORTING"."PREP".', '"PREP".')
+        sql.replace("CLINIC_DW.PREP.", "PREP.")
+        .replace("clinic_dw.prep.", "prep.")
+        .replace('"CLINIC_DW"."PREP".', '"PREP".')
     )
