@@ -1,0 +1,151 @@
+"""Typed policy models loaded from fail-closed YAML."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class DeniedObject(BaseModel):
+    database: str
+    schema_name: str = Field(alias="schema")
+    table: str
+    reason: str
+
+    model_config = {"populate_by_name": True}
+
+
+class RelativeInterval(BaseModel):
+    from_column: str = Field(alias="from")
+    to_column: str = Field(alias="to")
+    when_null: str | None = None
+
+    model_config = {"populate_by_name": True}
+
+
+class TablePolicy(BaseModel):
+    database: str
+    schema_name: str = Field(alias="schema")
+    table: str
+    phi: bool
+    mode1: bool = True
+    mode2: bool = False
+    passthrough: bool = False
+    k: int = 5
+    entity_key: str | None = None
+    token_prefix: str | None = None
+    row_id: str | None = None
+    date_columns: list[str] = Field(default_factory=list)
+    relative_intervals: dict[str, RelativeInterval] = Field(default_factory=dict)
+    direct_identifiers: list[str] = Field(default_factory=list)
+    entity_id_columns: dict[str, str] = Field(default_factory=dict)
+    groupable_columns: list[str] = Field(default_factory=list)
+    measure_columns: list[str] = Field(default_factory=list)
+    columns: list[str] = Field(default_factory=list)
+
+    model_config = {"populate_by_name": True}
+
+    def column_set(self) -> set[str]:
+        return {c.lower() for c in self.columns}
+
+    def identifier_set(self) -> set[str]:
+        names = {c.lower() for c in self.direct_identifiers}
+        if self.entity_key:
+            names.add(self.entity_key.lower())
+        names.update(k.lower() for k in self.entity_id_columns)
+        return names
+
+    def date_set(self) -> set[str]:
+        return {c.lower() for c in self.date_columns}
+
+    def canonical_column(self, name: str) -> str | None:
+        lookup = {c.lower(): c for c in self.columns}
+        return lookup.get(name.lower())
+
+
+class Mode1Rules(BaseModel):
+    allowed_aggregates: list[str] = Field(
+        default_factory=lambda: ["COUNT", "SUM", "AVG", "MIN", "MAX"]
+    )
+    date_trunc_units: list[str] = Field(
+        default_factory=lambda: ["year", "quarter", "month", "week"]
+    )
+    reject_select_star: bool = True
+    reject_ungrouped_rows: bool = True
+    reject_limit_on_ungrouped: bool = True
+    reject_ctes: bool = True
+    reject_subqueries: bool = True
+    reject_unions: bool = True
+    reject_windows: bool = True
+    reject_entity_filters: bool = True
+    reject_identifier_filters: bool = True
+    single_table_only: bool = True
+
+
+class Mode2Rules(BaseModel):
+    max_rows: int = 200
+    date_shift_min_days: int = 15
+    date_shift_max_days: int = 60
+    strip_direct_identifiers: bool = True
+
+
+class Catalog(BaseModel):
+    database: str
+    schema_name: str = Field(alias="schema")
+
+    model_config = {"populate_by_name": True}
+
+
+class PolicyDocument(BaseModel):
+    version: int
+    name: str
+    dialect_default: str = "snowflake"
+    default_k: int = 5
+    quoted_identifiers: bool = True
+    catalog: Catalog
+    denied_objects: list[DeniedObject] = Field(default_factory=list)
+    allowed_tables: dict[str, TablePolicy]
+    mode1: Mode1Rules = Field(default_factory=Mode1Rules)
+    mode2: Mode2Rules = Field(default_factory=Mode2Rules)
+
+    model_config = {"populate_by_name": True}
+
+    def public_schema(self) -> dict[str, Any]:
+        tables = []
+        for key, table in self.allowed_tables.items():
+            tables.append(
+                {
+                    "name": key,
+                    "database": table.database,
+                    "schema": table.schema_name,
+                    "table": table.table,
+                    "phi": table.phi,
+                    "mode1": table.mode1,
+                    "mode2": table.mode2,
+                    "passthrough": table.passthrough,
+                    "k": table.k if table.phi else None,
+                    "entity_key": table.entity_key,
+                    "columns": table.columns,
+                    "direct_identifiers": table.direct_identifiers,
+                    "date_columns": table.date_columns,
+                }
+            )
+        return {
+            "name": self.name,
+            "catalog": {
+                "database": self.catalog.database,
+                "schema": self.catalog.schema_name,
+            },
+            "default_k": self.default_k,
+            "tables": tables,
+            "denied_objects": [
+                {
+                    "database": d.database,
+                    "schema": d.schema_name,
+                    "table": d.table,
+                    "reason": d.reason,
+                }
+                for d in self.denied_objects
+            ],
+        }

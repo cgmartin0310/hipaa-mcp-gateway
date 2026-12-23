@@ -1,0 +1,320 @@
+# Fail-closed schema policy for the Boom reporting test bed.
+# Snowflake: account UF96278, Azure East US 2, Standard Edition.
+# Any table not listed under allowed_tables is denied.
+# Direct identifiers never leave Mode 1; Mode 2 tokenizes them inside the HIPAA boundary.
+
+version: 1
+name: boomreporting
+dialect_default: snowflake
+default_k: 5
+quoted_identifiers: true
+
+catalog:
+  database: BOOMREPORTING
+  schema: PREP
+
+# Explicit deny — evaluated before the allowlist. Fail closed.
+denied_objects:
+  - database: BOOMREPORTING
+    schema: PUBLIC
+    table: EMPLOYEES
+    reason: Contains SSNs and workforce identifiers; never expose to agents.
+  - database: NEMSIS
+    schema: "*"
+    table: "*"
+    reason: NEMSIS.PREP and all NEMSIS objects are out of scope.
+  - database: BOOMREPORTING
+    schema: PREP
+    table: AOT_CST_LEGACY_APPOINTMENTS
+    reason: Legacy appointment extract is not approved for agent access.
+
+allowed_tables:
+  APPOINTMENT:
+    database: BOOMREPORTING
+    schema: PREP
+    table: APPOINTMENT
+    phi: true
+    mode1: true
+    mode2: true
+    k: 5
+    entity_key: PatientId
+    token_prefix: APT
+    row_id: AppointmentId
+    date_columns:
+      - ApptDate
+      - DateOfService
+      - PaidDate
+      - DenialDate
+    relative_intervals:
+      days_since_dos:
+        from: DateOfService
+        to: today
+      days_open:
+        from: DateOfService
+        to: today
+        when_null: PaidDate
+      days_to_pay:
+        from: DateOfService
+        to: PaidDate
+    direct_identifiers:
+      - PatientFirstName
+      - PatientLastName
+      - DateOfBirth
+      - Phone
+      - Email
+      - Address
+    entity_id_columns:
+      PatientId: PAT
+      AppointmentId: APT
+    groupable_columns:
+      - Status
+      - ClinicId
+      - ServiceType
+      - DenialReason
+      - TherapistId
+      - PayerType
+    measure_columns:
+      - DurationMinutes
+      - BilledAmount
+      - PaidAmount
+    columns:
+      - AppointmentId
+      - PatientId
+      - PatientFirstName
+      - PatientLastName
+      - DateOfBirth
+      - ApptDate
+      - DateOfService
+      - ApptTime
+      - Status
+      - TherapistId
+      - ClinicId
+      - ServiceType
+      - DurationMinutes
+      - DenialReason
+      - DenialDate
+      - BilledAmount
+      - PaidAmount
+      - PaidDate
+      - PayerType
+
+  PATIENT:
+    database: BOOMREPORTING
+    schema: PREP
+    table: PATIENT
+    phi: true
+    mode1: true
+    mode2: true
+    k: 5
+    entity_key: PatientId
+    token_prefix: PAT
+    row_id: PatientId
+    date_columns:
+      - DateOfBirth
+      - CreatedDate
+    relative_intervals:
+      days_since_created:
+        from: CreatedDate
+        to: today
+    direct_identifiers:
+      - PatientFirstName
+      - PatientLastName
+      - DateOfBirth
+      - Phone
+      - Email
+      - Address
+      - City
+      - Zip
+    entity_id_columns:
+      PatientId: PAT
+    groupable_columns:
+      - Gender
+      - ClinicId
+      - InsuranceType
+      - State
+    measure_columns: []
+    columns:
+      - PatientId
+      - PatientFirstName
+      - PatientLastName
+      - DateOfBirth
+      - Phone
+      - Email
+      - Address
+      - City
+      - State
+      - Zip
+      - Gender
+      - ClinicId
+      - InsuranceType
+      - CreatedDate
+
+  REFERRAL:
+    database: BOOMREPORTING
+    schema: PREP
+    table: REFERRAL
+    phi: true
+    mode1: true
+    mode2: true
+    k: 5
+    entity_key: PatientId
+    token_prefix: REF
+    row_id: ReferralId
+    date_columns:
+      - ReferralDate
+    relative_intervals:
+      days_since_referral:
+        from: ReferralDate
+        to: today
+    direct_identifiers:
+      - PatientFirstName
+      - PatientLastName
+      - DateOfBirth
+      - Phone
+      - ReferringProvider
+    entity_id_columns:
+      PatientId: PAT
+      ReferralId: REF
+    groupable_columns:
+      - Status
+      - Specialty
+      - ClinicId
+    measure_columns:
+      - DaysWaiting
+    columns:
+      - ReferralId
+      - PatientId
+      - PatientFirstName
+      - PatientLastName
+      - DateOfBirth
+      - Phone
+      - ReferralDate
+      - ReferringProvider
+      - Status
+      - Specialty
+      - ClinicId
+      - DaysWaiting
+
+  WAITLIST:
+    database: BOOMREPORTING
+    schema: PREP
+    table: WAITLIST
+    phi: true
+    mode1: true
+    mode2: true
+    k: 5
+    entity_key: PatientId
+    token_prefix: WLT
+    row_id: WaitlistId
+    date_columns:
+      - AddedDate
+    relative_intervals:
+      days_waiting:
+        from: AddedDate
+        to: today
+    direct_identifiers:
+      - PatientFirstName
+      - PatientLastName
+      - DateOfBirth
+      - Phone
+    entity_id_columns:
+      PatientId: PAT
+      WaitlistId: WLT
+    groupable_columns:
+      - Priority
+      - ClinicId
+      - ServiceType
+      - Status
+    measure_columns: []
+    columns:
+      - WaitlistId
+      - PatientId
+      - PatientFirstName
+      - PatientLastName
+      - DateOfBirth
+      - Phone
+      - AddedDate
+      - Priority
+      - ClinicId
+      - ServiceType
+      - Status
+
+  UTILIZATION:
+    database: BOOMREPORTING
+    schema: PREP
+    table: UTILIZATION
+    phi: false
+    mode1: true
+    mode2: false
+    passthrough: true
+    columns:
+      - ClinicId
+      - WeekStart
+      - ScheduledHours
+      - AvailableHours
+      - UtilizationRate
+      - TherapistCount
+      - ServiceType
+
+  OPENSLOTS:
+    database: BOOMREPORTING
+    schema: PREP
+    table: OPENSLOTS
+    phi: false
+    mode1: true
+    mode2: false
+    passthrough: true
+    columns:
+      - SlotId
+      - ClinicId
+      - SlotDate
+      - StartTime
+      - DurationMinutes
+      - TherapistId
+      - ServiceType
+
+  RATES:
+    database: BOOMREPORTING
+    schema: PREP
+    table: RATES
+    phi: false
+    mode1: true
+    mode2: false
+    passthrough: true
+    columns:
+      - RateId
+      - ServiceType
+      - PayerType
+      - UnitRate
+      - EffectiveDate
+      - ClinicId
+
+mode1:
+  allowed_aggregates:
+    - COUNT
+    - SUM
+    - AVG
+    - MIN
+    - MAX
+  # MIN/MAX on date or identifier columns are rejected (individual-date / ID leak).
+  date_trunc_units:
+    - year
+    - quarter
+    - month
+    - week
+  reject_select_star: true
+  reject_ungrouped_rows: true
+  reject_limit_on_ungrouped: true
+  reject_ctes: true
+  reject_subqueries: true
+  reject_unions: true
+  reject_windows: true
+  reject_entity_filters: true
+  reject_identifier_filters: true
+  single_table_only: true
+
+mode2:
+  max_rows: 200
+  date_shift_min_days: 15
+  date_shift_max_days: 60
+  strip_direct_identifiers: true

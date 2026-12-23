@@ -1,0 +1,383 @@
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { api, clearSession, getToken, getUsername, login, type Json } from './api'
+
+type View = 'overview' | 'decode' | 'playground' | 'audit'
+
+const SAMPLE_MODE1 = `SELECT "Status", COUNT(*) AS n
+FROM BOOMREPORTING.PREP.APPOINTMENT
+GROUP BY "Status"`
+
+const SAMPLE_MODE2 = `SELECT "AppointmentId", "PatientId", "DateOfService", "Status", "PaidDate", "DenialReason"
+FROM BOOMREPORTING.PREP.APPOINTMENT
+WHERE "Status" = 'Completed'`
+
+function asRows(value: unknown): Json[] {
+  return Array.isArray(value) ? (value as Json[]) : []
+}
+
+function ResultTable({ rows }: { rows: Json[] }) {
+  const columns = useMemo(() => (rows[0] ? Object.keys(rows[0]) : []), [rows])
+  if (!rows.length) return <p className="muted">No rows returned.</p>
+  return (
+    <div className="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            {columns.map((col) => (
+              <th key={col}>{col}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, idx) => (
+            <tr key={idx}>
+              {columns.map((col) => (
+                <td key={col} className="mono">
+                  {row[col] == null ? '—' : String(row[col])}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function Login({ onReady }: { onReady: () => void }) {
+  const [username, setUsername] = useState('privacy.officer')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      await login(username, password)
+      onReady()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Login failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="login">
+      <form className="card stack" onSubmit={submit}>
+        <div className="brand">
+          <div className="brand-mark" />
+          <div>
+            <h1>Privacy Gateway</h1>
+            <p className="muted">Human Decode console</p>
+          </div>
+        </div>
+        <p className="muted">Authorized staff only. Tokens stay inside the HIPAA boundary.</p>
+        <div>
+          <label>Username</label>
+          <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" />
+        </div>
+        <div>
+          <label>Password</label>
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete="current-password"
+          />
+        </div>
+        {error ? <div className="error">{error}</div> : null}
+        <button className="btn primary" disabled={busy} type="submit">
+          {busy ? 'Signing in…' : 'Sign in'}
+        </button>
+      </form>
+    </div>
+  )
+}
+
+export default function App() {
+  const [authed, setAuthed] = useState(Boolean(getToken()))
+  const [theme, setTheme] = useState<'dark' | 'light'>(() =>
+    (localStorage.getItem('pg.theme') as 'dark' | 'light') || 'dark',
+  )
+  const [view, setView] = useState<View>('overview')
+  const [kpis, setKpis] = useState<Json>({})
+  const [sessions, setSessions] = useState<Json[]>([])
+  const [audit, setAudit] = useState<Json[]>([])
+  const [chainValid, setChainValid] = useState(true)
+  const [error, setError] = useState('')
+
+  const [sessionId, setSessionId] = useState('')
+  const [paste, setPaste] = useState('')
+  const [decoded, setDecoded] = useState<Json | null>(null)
+
+  const [dialect, setDialect] = useState('duckdb')
+  const [mode, setMode] = useState<'mode1' | 'mode2'>('mode1')
+  const [sql, setSql] = useState(SAMPLE_MODE1)
+  const [playResult, setPlayResult] = useState<Json | null>(null)
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme)
+    localStorage.setItem('pg.theme', theme)
+  }, [theme])
+
+  async function refresh() {
+    setError('')
+    try {
+      const [kpiData, sessionData, auditData] = await Promise.all([api.kpis(), api.sessions(), api.audit()])
+      setKpis(kpiData)
+      setSessions(sessionData.sessions)
+      setAudit(auditData.events)
+      setChainValid(auditData.chain_valid)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load')
+      if (String(err).includes('401') || String(err).includes('Login')) {
+        clearSession()
+        setAuthed(false)
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (authed) void refresh()
+  }, [authed])
+
+  if (!authed) return <Login onReady={() => setAuthed(true)} />
+
+  async function runDecode() {
+    setError('')
+    try {
+      const result = await api.decode({
+        session_id: sessionId,
+        text: paste || undefined,
+      })
+      setDecoded(result)
+      setError('')
+      await refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Decode failed')
+    }
+  }
+
+  async function runPlayground() {
+    setError('')
+    setPlayResult(null)
+    try {
+      const result =
+        mode === 'mode1'
+          ? await api.playgroundAggregate(sql, dialect)
+          : await api.playgroundTokenized(sql, dialect, sessionId || undefined)
+      setPlayResult(result)
+      if (typeof result.session_id === 'string') setSessionId(result.session_id)
+      setError('')
+      await refresh()
+    } catch (err) {
+      setPlayResult(null)
+      setError(err instanceof Error ? err.message : 'Query failed')
+    }
+  }
+
+  const titles: Record<View, { title: string; subtitle: string }> = {
+    overview: { title: 'Control plane', subtitle: 'Synthetic Boom reporting bed · fail-closed policy' },
+    decode: { title: 'Human decode', subtitle: 'Rehydrate PAT_ / APT_ tokens for authorized staff' },
+    playground: { title: 'Query playground', subtitle: 'Exercise Mode 1 aggregates and Mode 2 tokenization' },
+    audit: { title: 'Immutable audit', subtitle: 'Append-only hash chain · no raw PHI in log text' },
+  }
+
+  return (
+    <div className="app">
+      <aside className="sidebar">
+        <div className="brand">
+          <div className="brand-mark" />
+          <div>
+            <h1>Privacy Gateway</h1>
+            <p>HIPAA decode UI</p>
+          </div>
+        </div>
+        <nav className="nav">
+          {(
+            [
+              ['overview', 'Overview'],
+              ['decode', 'Decode sessions'],
+              ['playground', 'Playground'],
+              ['audit', 'Audit log'],
+            ] as Array<[View, string]>
+          ).map(([id, label]) => (
+            <button key={id} className={view === id ? 'active' : ''} onClick={() => setView(id)}>
+              {label}
+            </button>
+          ))}
+        </nav>
+        <div className="sidebar-foot">
+          <span className="pill">{getUsername()}</span>
+          <button className="btn" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
+            {theme === 'dark' ? 'Light mode' : 'Dark mode'}
+          </button>
+          <button
+            className="btn ghost"
+            onClick={() => {
+              clearSession()
+              setAuthed(false)
+            }}
+          >
+            Sign out
+          </button>
+        </div>
+      </aside>
+      <main className="main">
+        <div className="topbar">
+          <div>
+            <h2>{titles[view].title}</h2>
+            <p>{titles[view].subtitle}</p>
+          </div>
+          <button className="btn" onClick={() => void refresh()}>
+            Refresh
+          </button>
+        </div>
+        {error ? <p className="error">{error}</p> : null}
+
+        {view === 'overview' ? (
+          <>
+            <div className="kpi-grid">
+              <Kpi label="Active sessions" value={kpis.active_sessions == null ? '—' : String(kpis.active_sessions)} />
+              <Kpi label="Allowed queries" value={kpis.allowed_queries == null ? '—' : String(kpis.allowed_queries)} />
+              <Kpi label="Blocked queries" value={kpis.blocked_queries == null ? '—' : String(kpis.blocked_queries)} />
+              <Kpi label="Default k" value={kpis.default_k == null ? '—' : String(kpis.default_k)} />
+            </div>
+            <div className="grid-2">
+              <section className="card">
+                <h3>Active Mode 2 sessions</h3>
+                <ResultTable rows={sessions} />
+              </section>
+              <section className="card stack">
+                <h3>Boundary</h3>
+                <p className="muted">
+                  Agents see aggregates or tokens. Exact names, IDs, and dates stay in the vault until a human
+                  decodes them here.
+                </p>
+                <div className="pill">Adapter: {String(kpis.adapter ?? 'duckdb')}</div>
+                <div className="pill">Audit chain: {chainValid ? 'valid' : 'broken'}</div>
+              </section>
+            </div>
+          </>
+        ) : null}
+
+        {view === 'decode' ? (
+          <div className="grid-2">
+            <section className="card stack">
+              <div>
+                <label>Session ID</label>
+                <input value={sessionId} onChange={(e) => setSessionId(e.target.value)} placeholder="sess_…" />
+              </div>
+              <div>
+                <label>Paste agent output containing PAT_ / APT_ tokens</label>
+                <textarea value={paste} onChange={(e) => setPaste(e.target.value)} />
+              </div>
+              <div className="row">
+                <button className="btn primary" onClick={() => void runDecode()}>
+                  Decode
+                </button>
+                <button
+                  className="btn"
+                  onClick={() =>
+                    void api.exportFile(
+                      { session_id: sessionId, text: paste, rows: asRows(decoded?.decoded_rows) },
+                      'csv',
+                    )
+                  }
+                >
+                  Export CSV
+                </button>
+                <button
+                  className="btn"
+                  onClick={() =>
+                    void api.exportFile(
+                      { session_id: sessionId, text: paste, rows: asRows(decoded?.decoded_rows) },
+                      'xlsx',
+                    )
+                  }
+                >
+                  Export Excel
+                </button>
+              </div>
+              {decoded?.decoded_text ? <pre className="mono">{String(decoded.decoded_text)}</pre> : null}
+            </section>
+            <section className="card">
+              <h3>Decoded rows</h3>
+              <ResultTable rows={asRows(decoded?.decoded_rows)} />
+              <h3>Sessions</h3>
+              <div className="stack">
+                {sessions.map((session) => (
+                  <button
+                    key={String(session.session_id)}
+                    className="btn"
+                    onClick={() => {
+                      const id = String(session.session_id)
+                      setSessionId(id)
+                      void api.decode({ session_id: id }).then(setDecoded).catch((err) => {
+                        setError(err instanceof Error ? err.message : 'Decode failed')
+                      })
+                    }}
+                  >
+                    {String(session.session_id)} · {String(session.token_count)} tokens
+                  </button>
+                ))}
+              </div>
+            </section>
+          </div>
+        ) : null}
+
+        {view === 'playground' ? (
+          <div className="grid-2">
+            <section className="card stack">
+              <div className="row">
+                <select value={mode} onChange={(e) => {
+                  const next = e.target.value as 'mode1' | 'mode2'
+                  setMode(next)
+                  setSql(next === 'mode1' ? SAMPLE_MODE1 : SAMPLE_MODE2)
+                }}>
+                  <option value="mode1">Mode 1 · aggregate</option>
+                  <option value="mode2">Mode 2 · tokenized</option>
+                </select>
+                <select value={dialect} onChange={(e) => setDialect(e.target.value)}>
+                  <option value="snowflake">snowflake</option>
+                  <option value="postgres">postgres</option>
+                  <option value="tsql">tsql</option>
+                  <option value="duckdb">duckdb</option>
+                </select>
+              </div>
+              <textarea value={sql} onChange={(e) => setSql(e.target.value)} />
+              <button className="btn primary" onClick={() => void runPlayground()}>
+                Run query
+              </button>
+              {playResult?.reason ? <p className="muted">{String(playResult.reason)}</p> : null}
+            </section>
+            <section className="card">
+              <h3>Result</h3>
+              {playResult?.session_id ? <p className="mono">session_id: {String(playResult.session_id)}</p> : null}
+              <ResultTable rows={asRows(playResult?.rows)} />
+            </section>
+          </div>
+        ) : null}
+
+        {view === 'audit' ? (
+          <section className="card">
+            <p className={chainValid ? 'ok' : 'error'}>Hash chain {chainValid ? 'verified' : 'FAILED'}</p>
+            <ResultTable rows={audit} />
+          </section>
+        ) : null}
+      </main>
+    </div>
+  )
+}
+
+function Kpi({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <div className="card kpi">
+      <div className="label">{label}</div>
+      <div className="value">{value == null ? '—' : String(value)}</div>
+    </div>
+  )
+}
