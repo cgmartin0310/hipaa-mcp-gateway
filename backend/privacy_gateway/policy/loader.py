@@ -1,0 +1,92 @@
+"""Load and index the fail-closed YAML policy."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import yaml
+
+from privacy_gateway.errors import PolicyViolation
+from privacy_gateway.policy.models import DeniedObject, PolicyDocument, TablePolicy
+
+
+def _norm(value: str | None) -> str:
+    if not value:
+        return ""
+    return value.replace('"', "").replace("[", "").replace("]", "").strip().upper()
+
+
+class Policy:
+    def __init__(self, document: PolicyDocument) -> None:
+        self.document = document
+        self._tables = { _norm(name): table for name, table in document.allowed_tables.items() }
+
+    @property
+    def default_k(self) -> int:
+        return self.document.default_k
+
+    def public_schema(self) -> dict:
+        return self.document.public_schema()
+
+    def match_denied(
+        self, database: str | None, schema: str | None, table: str | None
+    ) -> DeniedObject | None:
+        db, sch, tbl = _norm(database), _norm(schema), _norm(table)
+        for denied in self.document.denied_objects:
+            db_ok = denied.database == "*" or _norm(denied.database) == db or not db
+            sch_ok = denied.schema_name == "*" or _norm(denied.schema_name) == sch or not sch
+            tbl_ok = denied.table == "*" or _norm(denied.table) == tbl
+            # If the query omitted database/schema, still match on table name for
+            # explicitly named blocked tables, and match NEMSIS when database is NEMSIS.
+            if denied.table == "*" and denied.schema_name == "*":
+                if db and _norm(denied.database) == db:
+                    return denied
+                continue
+            if tbl and tbl_ok:
+                if (not db or _norm(denied.database) in {db, "*"}) and (
+                    not sch or denied.schema_name == "*" or _norm(denied.schema_name) == sch
+                ):
+                    return denied
+        return None
+
+    def resolve_table(
+        self, database: str | None, schema: str | None, table: str | None
+    ) -> TablePolicy:
+        denied = self.match_denied(database, schema, table)
+        if denied:
+            raise PolicyViolation(
+                denied.reason,
+                details={
+                    "object": {
+                        "database": database,
+                        "schema": schema,
+                        "table": table,
+                    }
+                },
+            )
+        if not table:
+            raise PolicyViolation("Query does not reference an allowlisted table.")
+        policy = self._tables.get(_norm(table))
+        if policy is None:
+            raise PolicyViolation(
+                f"Table '{table}' is not on the allowlist. Gateway fails closed.",
+                details={"table": table, "database": database, "schema": schema},
+            )
+        if database and _norm(database) != _norm(policy.database):
+            raise PolicyViolation(
+                f"Database '{database}' is not allowlisted for table '{table}'.",
+            )
+        if schema and _norm(schema) != _norm(policy.schema_name):
+            raise PolicyViolation(
+                f"Schema '{schema}' is not allowlisted for table '{table}'.",
+            )
+        return policy
+
+    def get_table(self, name: str) -> TablePolicy:
+        return self.resolve_table(None, None, name)
+
+
+def load_policy(path: str | Path) -> Policy:
+    raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    document = PolicyDocument.model_validate(raw)
+    return Policy(document)
