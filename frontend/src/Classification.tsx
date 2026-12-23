@@ -36,11 +36,17 @@ const TABS: Array<[Tab, string]> = [
   ['approved', 'Non-PHI / Approved'],
 ]
 
-export function ClassificationConsole({ onError }: { onError: (message: string) => void }) {
+export function ClassificationConsole({
+  onError,
+  initialTab = 'needs_review',
+}: {
+  onError: (message: string) => void
+  initialTab?: Tab
+}) {
   const [inventory, setInventory] = useState<Json | null>(null)
   const [identifiers, setIdentifiers] = useState<Identifier[]>([])
   const [actions, setActions] = useState<Record<string, ActionInfo>>({})
-  const [tab, setTab] = useState<Tab>('needs_review')
+  const [tab, setTab] = useState<Tab>(initialTab)
   const [busy, setBusy] = useState(false)
   const [sample, setSample] = useState(false)
   const [selected, setSelected] = useState<ColumnRow | null>(null)
@@ -143,50 +149,53 @@ export function ClassificationConsole({ onError }: { onError: (message: string) 
         ))}
       </div>
 
-      <div className="grid-2">
-        <section className="card">
-          <h3>{TABS.find(([id]) => id === tab)?.[1]}</h3>
-          <div className="table-wrap tall">
-            <table>
-              <thead>
-                <tr>
-                  <th>Table</th>
-                  <th>Column</th>
-                  <th>PHI</th>
-                  <th>Safe Harbor</th>
-                  <th>Action</th>
-                  <th>Conf.</th>
-                  <th>Source</th>
-                  <th>Status</th>
-                  <th></th>
+      <section className="card">
+        <h3>{TABS.find(([id]) => id === tab)?.[1]}</h3>
+        <div className="table-wrap tall classification-table">
+          <table>
+            <thead>
+              <tr>
+                <th>Table</th>
+                <th>Column</th>
+                <th>PHI</th>
+                <th>Safe Harbor</th>
+                <th>Action</th>
+                <th>Conf.</th>
+                <th>Source</th>
+                <th>Status</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {columns.map((row) => (
+                <tr key={`${row.table}.${row.column}`} className={selected?.column === row.column && selected.table === row.table ? 'selected' : ''}>
+                  <td className="mono">{row.table}</td>
+                  <td className="mono">{row.column}</td>
+                  <td>{row.hipaa ? 'yes' : 'no'}</td>
+                  <td>{row.safe_harbor ?? '—'}</td>
+                  <td>{row.action}</td>
+                  <td>{Math.round((row.confidence || 0) * 100)}%</td>
+                  <td>{row.source}</td>
+                  <td><span className={`badge ${row.status}`}>{row.status}</span></td>
+                  <td>
+                    <button className="btn" onClick={() => setSelected(row)}>Review</button>
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {columns.map((row) => (
-                  <tr key={`${row.table}.${row.column}`} className={selected?.column === row.column && selected.table === row.table ? 'selected' : ''}>
-                    <td className="mono">{row.table}</td>
-                    <td className="mono">{row.column}</td>
-                    <td>{row.hipaa ? 'yes' : 'no'}</td>
-                    <td>{row.safe_harbor ?? '—'}</td>
-                    <td>{row.action}</td>
-                    <td>{Math.round((row.confidence || 0) * 100)}%</td>
-                    <td>{row.source}</td>
-                    <td><span className={`badge ${row.status}`}>{row.status}</span></td>
-                    <td>
-                      <button className="btn" onClick={() => setSelected(row)}>Review</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {!columns.length ? <p className="muted">No columns in this view.</p> : null}
-          </div>
-        </section>
+              ))}
+            </tbody>
+          </table>
+          {!columns.length ? <p className="muted">No columns in this view.</p> : null}
+        </div>
+      </section>
 
-        <section className="card stack">
-          <h3>Exception review</h3>
-          {selected ? (
-            <>
+      {selected ? (
+        <div className="drawer-backdrop" onClick={() => setSelected(null)}>
+          <aside className="drawer card" onClick={(event) => event.stopPropagation()}>
+            <div className="drawer-body stack">
+              <div className="row spread">
+                <h3>Exception review</h3>
+                <button className="btn ghost" onClick={() => setSelected(null)}>Close</button>
+              </div>
               <p className="mono">{selected.table}.{selected.column}</p>
               <p className="muted">{selected.rationale}</p>
               <p className="muted">SQL type: {selected.sql_type || 'unknown'} · risk: {selected.risk_class || 'n/a'}</p>
@@ -235,53 +244,53 @@ export function ClassificationConsole({ onError }: { onError: (message: string) 
               <div>
                 <label>Reviewer notes</label>
                 <textarea
+                  className="notes"
                   value={selected.notes || ''}
                   onChange={(e) => setSelected({ ...selected, notes: e.target.value })}
                 />
               </div>
-              <div className="row">
-                <button
-                  className="btn"
-                  disabled={busy}
-                  onClick={() =>
-                    void run(async () => {
-                      await api.classificationUpdate(selected.table, selected.column, {
-                        hipaa: selected.hipaa,
-                        safe_harbor: selected.safe_harbor,
-                        action: selected.action,
-                        notes: selected.notes,
-                      })
-                      setNotice(`Saved ${selected.table}.${selected.column}`)
+            </div>
+            <div className="row drawer-actions">
+              <button
+                className="btn"
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    await api.classificationUpdate(selected.table, selected.column, {
+                      hipaa: selected.hipaa,
+                      safe_harbor: selected.safe_harbor,
+                      action: selected.action,
+                      notes: selected.notes,
                     })
-                  }
-                >
-                  Save edits
-                </button>
-                <button
-                  className="btn primary"
-                  disabled={busy}
-                  onClick={() =>
-                    void run(async () => {
-                      await api.classificationUpdate(selected.table, selected.column, {
-                        hipaa: selected.hipaa,
-                        safe_harbor: selected.safe_harbor,
-                        action: selected.action,
-                        notes: selected.notes,
-                        approve: true,
-                      })
-                      setNotice(`Approved ${selected.table}.${selected.column}`)
+                    setNotice(`Saved ${selected.table}.${selected.column}`)
+                  })
+                }
+              >
+                Save edits
+              </button>
+              <button
+                className="btn primary"
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    await api.classificationUpdate(selected.table, selected.column, {
+                      hipaa: selected.hipaa,
+                      safe_harbor: selected.safe_harbor,
+                      action: selected.action,
+                      notes: selected.notes,
+                      approve: true,
                     })
-                  }
-                >
-                  Approve column
-                </button>
-              </div>
-            </>
-          ) : (
-            <p className="muted">Select a column from the exception queue to review its Safe Harbor tag.</p>
-          )}
-        </section>
-      </div>
+                    setNotice(`Approved ${selected.table}.${selected.column}`)
+                    setSelected(null)
+                  })
+                }
+              >
+                Approve column
+              </button>
+            </div>
+          </aside>
+        </div>
+      ) : null}
 
       {exportPayload ? (
         <section className="card stack">
@@ -311,7 +320,7 @@ export function ClassificationConsole({ onError }: { onError: (message: string) 
                   <td>{item.id}</td>
                   <td>{item.label}</td>
                   <td className="mono">{item.default_action}</td>
-                  <td>{item.description}</td>
+                  <td className="wrap">{item.description}</td>
                 </tr>
               ))}
             </tbody>

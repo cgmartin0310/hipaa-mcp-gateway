@@ -43,7 +43,21 @@ Anything not on the allowlist is denied.
 ### Mode 2 — Tokenize + Date-Shift Vault
 Row-level operational queries run inside the HIPAA boundary. Direct identifiers named in the policy are stripped. Entity IDs become per-session tokens using the policy prefixes. Date columns named in the policy shift by a consistent per-entity offset. Relative intervals are computed from the real dates before shifting. Mappings live in an AES-256-GCM vault with per-session keys and a configurable TTL (default 24 hours). The default vault backend is PostgreSQL.
 
+## Quickstart (UI onboarding, no YAML required)
+
+1. Start the stack with Docker Compose (see below). The Decode UI is at http://localhost:8080.
+2. Sign in with the local Decode UI user from `.env.example`.
+3. Open **Data Source**. Paste a `postgresql://` URL or fill in host, port, database, username, and password.
+4. Click **Test connection**. Confirm the Postgres version, read-only privilege badge, and discovered schemas.
+5. Optionally copy the generated read-only role SQL. It always uses the `<READONLY_PASSWORD>` placeholder; the gateway never creates or applies database passwords.
+6. Pick schemas, optionally enable bounded in-VPC sampling, then **Save, connect & scan**.
+7. Review **Schema & Classification → Needs Review**. Mode 1 and Mode 2 stay fail-closed until a human approves the new columns.
+
+Saved connections are encrypted with AES-256-GCM using `VAULT_MASTER_KEY` on the gateway data volume. GET endpoints and the audit log return masked metadata only.
+
 ## Bring Your Own Schema
+
+The Decode UI path above is the default. YAML remains available for change-controlled environments:
 
 1. Copy `config/example_policy.yaml` to a private path outside this repository.
 2. Edit catalog, allowlisted tables, PHI columns, entity keys, token prefixes, date columns, relative intervals, per-table `k`, and `column_classifications`.
@@ -170,6 +184,12 @@ All `/api/v1/*` routes except login require `Authorization: Bearer <token>`.
 | POST | `/api/v1/classification/approve` | human | Single, bulk, or high-confidence approval |
 | GET | `/api/v1/classification/export` | human | YAML policy export and diff |
 | POST | `/api/v1/classification/apply` | human | Save writable policy and reload |
+| GET | `/api/v1/datasource` | human | Active and saved Postgres sources (masked) |
+| POST | `/api/v1/datasource/test` | human | Test a Postgres URL or structured fields |
+| POST | `/api/v1/datasource/sql` | human | Generate read-only role SQL with a password placeholder |
+| POST | `/api/v1/datasource/activate` | human | Encrypt, save, hot-swap, and optionally scan |
+| POST | `/api/v1/datasource/default` | human | Switch back to the example / environment source |
+| DELETE | `/api/v1/datasource/{id}` | human | Remove a saved connection |
 
 Policy failures return HTTP **403** with `POLICY_VIOLATION` and a reason.
 
@@ -250,7 +270,16 @@ async with streamable_http_client("http://localhost:8000/mcp", http_client=http)
 ## Docker Compose
 
 ```bash
+docker compose up --build
+```
+
+Compose starts on the synthetic `clinic_dw` fixture even when `.env` is missing. To override values, copy the example file and edit it:
+
+```bash
 cp .env.example .env
+# For Compose, set POSTGRES_DSN to a host the gateway container can reach.
+# The bundled fixture hostname is `postgres`, not localhost.
+# Keep VAULT_POSTGRES_DSN on gateway_vault.
 docker compose up --build
 ```
 
@@ -258,6 +287,9 @@ docker compose up --build
 - Gateway: http://localhost:8000
 - Postgres example database `clinic_dw` + vault database `gateway_vault`
 - Redis available for `VAULT_BACKEND=redis`
+- Writable policy copy at `/app/data/policy.yaml` so **Save policy** works in Docker
+
+Compose interpolates `.env` with `${VAR:-default}` and does not hardcode `POSTGRES_DSN` or `POLICY_PATH` over those values. The vault DSN stays separate from the queried source database.
 
 Compose runs the Postgres adapter with `default_transaction_read_only=on` and a 15s `statement_timeout`.
 
@@ -265,6 +297,7 @@ Validate the file without starting services:
 
 ```bash
 docker compose config
+POSTGRES_DSN=postgresql://reader:secret@db.internal:5432/warehouse POLICY_PATH=/app/data/policy.yaml docker compose config
 ```
 
 ## PostgreSQL read-only role (script only)

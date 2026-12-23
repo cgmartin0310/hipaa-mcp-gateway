@@ -70,6 +70,13 @@ class Policy:
             )
         if not table:
             raise PolicyViolation("Query does not reference an allowlisted table.")
+        if not self._tables:
+            raise PolicyViolation(
+                "No tables are approved for this data source yet. "
+                "Scan the schema and approve Safe Harbor classifications before querying. "
+                "Gateway fails closed.",
+                details={"table": table, "database": database, "schema": schema},
+            )
         policy = self._tables.get(_norm(table))
         if policy is None:
             raise PolicyViolation(

@@ -17,6 +17,7 @@ from privacy_gateway.auth import McpAuthMiddleware
 from privacy_gateway.errors import GatewayError
 from privacy_gateway.mcp_server import mcp, set_mcp_service
 from privacy_gateway.policy.loader import load_policy
+from privacy_gateway.runtime import prepare_runtime
 from privacy_gateway.settings import get_settings
 from privacy_gateway.vault.store import TokenVault
 
@@ -45,20 +46,22 @@ sse_app = mcp.sse_app(
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    policy = load_policy(settings.resolve_path(settings.policy_path))
+    policy_path = prepare_runtime(settings)
+    policy = load_policy(policy_path)
     adapter = create_adapter(settings, policy)
     vault = TokenVault(settings)
     audit = AuditLog(settings)
     from privacy_gateway.service import GatewayService
 
     service = GatewayService(settings, policy, adapter, vault, audit)
+    service.restore_active_datasource()
     set_service(service)
     set_mcp_service(service)
     app.state.service = service
     async with AsyncExitStack() as stack:
         await stack.enter_async_context(mcp.session_manager.run())
         yield
-    adapter.close()
+    service.adapter.close()
 
 
 app = FastAPI(

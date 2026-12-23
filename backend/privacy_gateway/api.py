@@ -56,6 +56,29 @@ class ExportBody(BaseModel):
 
 class ScanBody(BaseModel):
     sample_patterns: bool = False
+    schemas: list[str] | None = None
+
+
+class DatasourceBody(BaseModel):
+    dsn: str | None = None
+    url: str | None = None
+    name: str | None = None
+    host: str | None = None
+    port: int | None = 5432
+    database: str | None = None
+    username: str | None = None
+    password: str | None = None
+    sslmode: str | None = "prefer"
+    schemas: list[str] = Field(default_factory=list)
+    sample_patterns: bool = False
+    scan: bool = True
+
+
+class ReadonlySqlBody(BaseModel):
+    database: str
+    schemas: list[str] = Field(default_factory=list)
+    role_name: str = "gateway_reader"
+    tables: list[str] = Field(default_factory=list)
 
 
 class ColumnPatchBody(BaseModel):
@@ -247,7 +270,11 @@ def classification_inventory(actor: str = Depends(require_human_only)) -> dict[s
 @router.post("/api/v1/classification/scan")
 def classification_scan(body: ScanBody, actor: str = Depends(require_human_only)) -> dict[str, Any]:
     try:
-        return get_service().scan_schema(sample_patterns=body.sample_patterns, actor=actor)
+        return get_service().scan_schema(
+            sample_patterns=body.sample_patterns,
+            schemas=body.schemas,
+            actor=actor,
+        )
     except GatewayError as exc:
         _raise(exc)
         raise
@@ -330,7 +357,7 @@ def classification_apply(actor: str = Depends(require_human_only)) -> dict[str, 
         result = service.classifications.apply(actor=actor)
         from privacy_gateway.policy.loader import load_policy
 
-        service.replace_policy(load_policy(service.settings.policy_path))
+        service.replace_policy(load_policy(service.settings.resolve_path(service.settings.policy_path)))
         service.audit.append(
             event_type="classification_apply",
             actor=actor,
@@ -341,3 +368,63 @@ def classification_apply(actor: str = Depends(require_human_only)) -> dict[str, 
     except GatewayError as exc:
         _raise(exc)
         raise
+
+
+@router.get("/api/v1/datasource")
+def datasource_status(actor: str = Depends(require_human_only)) -> dict[str, Any]:
+    return get_service().datasource_status()
+
+
+@router.post("/api/v1/datasource/test")
+def datasource_test(body: DatasourceBody, actor: str = Depends(require_human_only)) -> dict[str, Any]:
+    try:
+        return get_service().test_datasource(body.model_dump(), actor=actor)
+    except GatewayError as exc:
+        _raise(exc)
+        raise
+
+
+@router.post("/api/v1/datasource/sql")
+def datasource_sql(body: ReadonlySqlBody, actor: str = Depends(require_human_only)) -> dict[str, Any]:
+    try:
+        return get_service().generate_datasource_sql(body.model_dump(), actor=actor)
+    except GatewayError as exc:
+        _raise(exc)
+        raise
+
+
+@router.post("/api/v1/datasource/activate")
+def datasource_activate(body: DatasourceBody, actor: str = Depends(require_human_only)) -> dict[str, Any]:
+    try:
+        return get_service().activate_datasource(body.model_dump(), actor=actor)
+    except GatewayError as exc:
+        _raise(exc)
+        raise
+
+
+@router.post("/api/v1/datasource/default")
+def datasource_default(actor: str = Depends(require_human_only)) -> dict[str, Any]:
+    try:
+        return get_service().use_default_datasource(actor=actor)
+    except GatewayError as exc:
+        _raise(exc)
+        raise
+
+
+@router.post("/api/v1/datasource/{connection_id}/activate")
+def datasource_activate_saved(connection_id: str, actor: str = Depends(require_human_only)) -> dict[str, Any]:
+    try:
+        return get_service().activate_saved_datasource(connection_id, actor=actor)
+    except GatewayError as exc:
+        _raise(exc)
+        raise
+
+
+@router.delete("/api/v1/datasource/{connection_id}")
+def datasource_delete(connection_id: str, actor: str = Depends(require_human_only)) -> dict[str, Any]:
+    try:
+        return get_service().delete_datasource(connection_id, actor=actor)
+    except GatewayError as exc:
+        _raise(exc)
+        raise
+
