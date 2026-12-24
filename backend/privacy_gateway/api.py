@@ -60,6 +60,7 @@ class ScanBody(BaseModel):
 
 
 class DatasourceBody(BaseModel):
+    kind: str | None = None
     dsn: str | None = None
     url: str | None = None
     name: str | None = None
@@ -67,18 +68,35 @@ class DatasourceBody(BaseModel):
     port: int | None = 5432
     database: str | None = None
     username: str | None = None
+    user: str | None = None
     password: str | None = None
     sslmode: str | None = "prefer"
+    account: str | None = None
+    role: str | None = None
+    warehouse: str | None = None
+    schema_name: str | None = Field(default=None, alias="schema")
+    auth_method: str | None = None
+    token: str | None = None
+    pat: str | None = None
+    private_key_pem: str | None = None
+    private_key_passphrase: str | None = None
     schemas: list[str] = Field(default_factory=list)
     sample_patterns: bool = False
     scan: bool = True
 
+    model_config = {"populate_by_name": True}
+
 
 class ReadonlySqlBody(BaseModel):
+    kind: str | None = None
     database: str
     schemas: list[str] = Field(default_factory=list)
     role_name: str = "gateway_reader"
     tables: list[str] = Field(default_factory=list)
+    warehouse: str | None = None
+    svc_user: str | None = None
+    user: str | None = None
+    rsa_public_key: str | None = None
 
 
 class ColumnPatchBody(BaseModel):
@@ -385,7 +403,7 @@ def datasource_status(actor: str = Depends(require_human_only)) -> dict[str, Any
 @router.post("/api/v1/datasource/test")
 def datasource_test(body: DatasourceBody, actor: str = Depends(require_human_only)) -> dict[str, Any]:
     try:
-        return get_service().test_datasource(body.model_dump(), actor=actor)
+        return get_service().test_datasource(body.model_dump(by_alias=True), actor=actor)
     except GatewayError as exc:
         _raise(exc)
         raise
@@ -403,7 +421,7 @@ def datasource_sql(body: ReadonlySqlBody, actor: str = Depends(require_human_onl
 @router.post("/api/v1/datasource/activate")
 def datasource_activate(body: DatasourceBody, actor: str = Depends(require_human_only)) -> dict[str, Any]:
     try:
-        return get_service().activate_datasource(body.model_dump(), actor=actor)
+        return get_service().activate_datasource(body.model_dump(by_alias=True), actor=actor)
     except GatewayError as exc:
         _raise(exc)
         raise

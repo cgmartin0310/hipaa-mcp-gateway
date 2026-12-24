@@ -221,7 +221,9 @@ export default function App() {
       const quoted = schemaData.quoted_identifiers !== false
       const mode1Table = tables.find((table) => table.phi && table.mode1)
       if (!sql && mode1Table) setSql(sampleMode1(mode1Table, quoted))
-      if (typeof schemaData.dialect_default === 'string') setDialect(schemaData.dialect_default)
+      const activeKind = String((sourceData.active as Json | undefined)?.kind || sourceData.dialect || sourceData.adapter || '')
+      if (activeKind === 'snowflake' || sourceData.dialect === 'snowflake') setDialect('snowflake')
+      else if (typeof schemaData.dialect_default === 'string') setDialect(schemaData.dialect_default)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load')
       if (String(err).includes('401') || String(err).includes('Login')) {
@@ -285,7 +287,7 @@ export default function App() {
 
   const titles: Record<View, { title: string; subtitle: string }> = {
     overview: { title: 'Control plane', subtitle: 'Policy-driven warehouse access · fail-closed allowlist' },
-    datasource: { title: 'Data Source', subtitle: 'Connect PostgreSQL, scan schemas, then review before go-live' },
+    datasource: { title: 'Data Source', subtitle: 'Connect PostgreSQL or Snowflake, scan schemas, then review before go-live' },
     connect: { title: 'Connect your agent', subtitle: 'MCP and REST endpoints · placeholder tokens only' },
     decode: { title: 'Human decode', subtitle: `Rehydrate ${tokenHint} tokens for authorized staff` },
     playground: { title: 'Query playground', subtitle: 'Exercise Mode 1 aggregates and Mode 2 tokenization' },
@@ -369,13 +371,17 @@ export default function App() {
             <section className="card stack quickstart">
               <div className="row spread">
                 <div>
-                  <h3>Connect a PostgreSQL database</h3>
+                  <h3>Connect a warehouse</h3>
                   <p className="muted">
-                    Test a read-only connection, scan schemas, and review Safe Harbor tags without editing YAML.
+                    Test a read-only PostgreSQL or Snowflake connection, scan schemas, and review Safe Harbor tags without editing YAML.
                     Active source: {String((datasource?.active as Json | undefined)?.name || 'example default')}
+                    {(datasource?.active as Json | undefined)?.kind
+                      ? ` · ${String((datasource?.active as Json).kind)}`
+                      : ''}
                     {(datasource?.active as Json | undefined)?.database
                       ? ` · ${String((datasource?.active as Json).database)}`
                       : ''}
+                    {datasource?.dialect ? ` · dialect ${String(datasource.dialect)}` : ''}
                   </p>
                 </div>
                 <button className="btn primary" onClick={() => setView('datasource')}>

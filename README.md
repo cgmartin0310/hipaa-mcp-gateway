@@ -1,6 +1,6 @@
 # Healthcare AI Privacy Gateway
 
-LLM/agent-agnostic privacy gateway that sits between AI agents and a healthcare PostgreSQL warehouse. It exposes a standard **MCP server** (official MCP Python SDK over Streamable HTTP and SSE) and a **REST API** (Python 3.12 + FastAPI), plus an auth-gated **Human Decode UI**.
+LLM/agent-agnostic privacy gateway that sits between AI agents and a healthcare PostgreSQL or Snowflake warehouse. It exposes a standard **MCP server** (official MCP Python SDK over Streamable HTTP and SSE) and a **REST API** (Python 3.12 + FastAPI), plus an auth-gated **Human Decode UI**.
 
 The committed warehouse is an **example** synthetic fixture. Schema, tables, columns, entity keys, token prefixes, `k`, and Safe Harbor column classifications all come from the YAML file named by `POLICY_PATH`. No real PHI belongs in this repository.
 
@@ -20,18 +20,18 @@ AI agent (Claude / Cursor / Grok Bot / custom)
 │  AES-256-GCM ephemeral vault (TTL 24h)    │
 │  Append-only hash-chained audit log       │
 └───────────────┬───────────────────────────┘
-                │ read-only PostgreSQL adapter
+                │ read-only PostgreSQL or Snowflake adapter
                 ▼
-     Postgres read replica
-     default_transaction_read_only = on
-     statement_timeout
+     Postgres read replica or Snowflake warehouse
+     Postgres: default_transaction_read_only = on
+     Snowflake: SELECT-only role + STATEMENT_TIMEOUT_IN_SECONDS
                 │
                 ▼
         Human Decode UI (React)
         rehydrate tokens · CSV/XLSX · audit · playground · classification
 ```
 
-The adapter interface is intentionally small (`execute` / `close`) so another database can be added later. This build ships and verifies PostgreSQL only.
+The adapter interface is intentionally small (`execute` / `close`). This build ships PostgreSQL and Snowflake. The encrypted token vault stays on PostgreSQL or Redis, separate from the queried source warehouse.
 
 ### Mode 1 — Aggregation Guard
 PHI tables listed in the active policy accept only approved aggregate `SELECT` statements. The parser is a **sqlglot AST allowlist**. The default dialect is PostgreSQL. It rejects DDL/DML, `SELECT *`, ungrouped rows, identifier filters, CTEs, subqueries, `UNION`s, window functions, and joins. The gateway injects `HAVING COUNT(DISTINCT <entity_key>) >= k` from the policy and drops any returned group below `k`.
@@ -49,9 +49,9 @@ Approved columns flagged `attach_on_human_decode` stay hidden from agents. Mode 
 
 1. Start the stack with Docker Compose (see below). The Decode UI is at http://localhost:8080.
 2. Sign in with the local Decode UI user from `.env.example`.
-3. Open **Data Source**. Paste a `postgresql://` URL or fill in host, port, database, username, and password.
-4. Click **Test connection**. Confirm the Postgres version, read-only privilege badge, and discovered schemas.
-5. Optionally copy the generated read-only role SQL. It always uses the `<READONLY_PASSWORD>` placeholder; the gateway never creates or applies database passwords.
+3. Open **Data Source**. Choose **PostgreSQL** or **Snowflake**. For Postgres, paste a `postgresql://` URL or fill in host, port, database, username, and password. For Snowflake, enter account, user, role, warehouse, database, and schema, then RSA key-pair (recommended) or a programmatic access token.
+4. Click **Test connection**. Confirm the warehouse version, privilege badge, and discovered schemas. Snowflake has no session-level read-only flag; the probe reports current role/warehouse and inspects `SHOW GRANTS TO ROLE` when allowed.
+5. Optionally copy the generated read-only role SQL. Postgres uses the `<READONLY_PASSWORD>` placeholder. Snowflake uses `<RSA_PUBLIC_KEY>` and least-privilege `USAGE` + `SELECT` grants. The gateway never creates credentials or auto-executes grants.
 6. Pick schemas, optionally enable bounded in-VPC sampling, then **Save, connect & scan**.
 7. Review **Schema & Classification → Needs Review**. Mode 1 and Mode 2 stay fail-closed until a human approves the new columns.
 
@@ -120,7 +120,8 @@ Zero external LLM calls are made with PHI or database values.
 | `config/example_policy.yaml` | Example fail-closed schema policy |
 | `backend/` | FastAPI + MCP + policy engine + Postgres adapter |
 | `frontend/` | React Decode UI |
-| `sql/postgres_readonly_role.sql` | Parameterized read-only role template (**do not auto-execute**) |
+| `sql/postgres_readonly_role.sql` | Parameterized PostgreSQL read-only role template (**do not auto-execute**) |
+| `sql/snowflake_readonly_role.sql` | Parameterized Snowflake read-only role template (**do not auto-execute**) |
 | `docker-compose.yml` | Gateway, Postgres vault + synthetic example DB, Redis, Decode UI |
 
 ## Local run (PostgreSQL)
@@ -187,9 +188,9 @@ All `/api/v1/*` routes except login require `Authorization: Bearer <token>`.
 | POST | `/api/v1/classification/approve` | human | Single, bulk, or high-confidence approval |
 | GET | `/api/v1/classification/export` | human | YAML policy export and diff |
 | POST | `/api/v1/classification/apply` | human | Save writable policy and reload |
-| GET | `/api/v1/datasource` | human | Active and saved Postgres sources (masked) |
-| POST | `/api/v1/datasource/test` | human | Test a Postgres URL or structured fields |
-| POST | `/api/v1/datasource/sql` | human | Generate read-only role SQL with a password placeholder |
+| GET | `/api/v1/datasource` | human | Active and saved Postgres or Snowflake sources (masked) |
+| POST | `/api/v1/datasource/test` | human | Test a Postgres URL/fields or a Snowflake account connection |
+| POST | `/api/v1/datasource/sql` | human | Generate read-only role SQL with credential placeholders only |
 | POST | `/api/v1/datasource/activate` | human | Encrypt, save, hot-swap, and optionally scan |
 | POST | `/api/v1/datasource/default` | human | Switch back to the example / environment source |
 | DELETE | `/api/v1/datasource/{id}` | human | Remove a saved connection |
@@ -307,6 +308,7 @@ Validate the file without starting services:
 ```bash
 docker compose config
 POSTGRES_DSN=postgresql://reader:secret@db.internal:5432/warehouse POLICY_PATH=/app/data/policy.yaml docker compose config
+DATABASE_ADAPTER=snowflake SNOWFLAKE_ACCOUNT=xy12345.us-east-1 docker compose config
 DECODE_UI_BASE_URL=https://decode.internal.example docker compose config
 ```
 
@@ -320,6 +322,14 @@ DECODE_UI_BASE_URL=https://decode.internal.example docker compose config
 4. Confirm the role can `SELECT` only the policy tables and that `default_transaction_read_only` is `on`.
 
 This project never executes that script and never hardcodes database passwords.
+
+## Snowflake source warehouse
+
+Set `DATABASE_ADAPTER=snowflake` and the `SNOWFLAKE_*` variables in `.env.example`. Prefer RSA key-pair auth (`SNOWFLAKE_PRIVATE_KEY_PEM`, optional passphrase). A programmatic access token (`SNOWFLAKE_PAT`) is also supported. Password auth is discouraged.
+
+The adapter preserves three-part `DATABASE.SCHEMA.TABLE` names, sets `STATEMENT_TIMEOUT_IN_SECONDS`, and never logs PATs, private keys, or passphrases. Apply `sql/snowflake_readonly_role.sql` after replacing `<ROLE_NAME>`, `<WAREHOUSE_NAME>`, `<DATABASE_NAME>`, `<SCHEMA_NAME>`, `<SVC_USER>`, `<ALLOWED_TABLES>`, and `<RSA_PUBLIC_KEY>`. Grant `USAGE` and `SELECT` only. Snowflake cannot force `default_transaction_read_only` on a session; keep the role SELECT-only.
+
+Saved Snowflake connections are encrypted with AES-256-GCM using `VAULT_MASTER_KEY`. GET responses and audit logs show account, warehouse, database, role, user, and auth method only.
 
 ## VPC deployment notes (HIPAA-eligible Azure or AWS)
 
