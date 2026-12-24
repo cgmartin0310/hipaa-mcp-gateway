@@ -141,8 +141,9 @@ class GuardResult:
 
 
 class SqlGuard:
-    def __init__(self, policy: Policy) -> None:
+    def __init__(self, policy: Policy, source_database: str | None = None) -> None:
         self.policy = policy
+        self.source_database = source_database
 
     def analyze(self, sql: str, *, mode: str, dialect: str | None = None) -> GuardResult:
         dialect_name = normalize_dialect(dialect, self.policy.document.dialect_default)
@@ -190,7 +191,14 @@ class SqlGuard:
             catalog = _ident(table.catalog)
             schema = _ident(table.db)
             name = _ident(table.name)
-            resolved.append(self.policy.resolve_table(catalog or None, schema or None, name))
+            resolved.append(
+                self.policy.resolve_table(
+                    catalog or None,
+                    schema or None,
+                    name,
+                    source_database=self.source_database,
+                )
+            )
         unique = {(t.database, t.schema_name, t.table) for t in resolved}
         if len(unique) != 1:
             raise PolicyViolation(

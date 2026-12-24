@@ -17,7 +17,7 @@ from privacy_gateway.auth import McpAuthMiddleware
 from privacy_gateway.errors import GatewayError
 from privacy_gateway.mcp_server import mcp, set_mcp_service
 from privacy_gateway.policy.loader import load_policy
-from privacy_gateway.runtime import prepare_runtime
+from privacy_gateway.runtime import apply_startup_policy, prepare_runtime
 from privacy_gateway.settings import get_settings
 from privacy_gateway.vault.store import TokenVault
 
@@ -47,7 +47,7 @@ sse_app = mcp.sse_app(
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     policy_path = prepare_runtime(settings)
-    policy = load_policy(policy_path)
+    policy = apply_startup_policy(settings, load_policy(policy_path), policy_path)
     adapter = create_adapter(settings, policy)
     vault = TokenVault(settings)
     audit = AuditLog(settings)
@@ -84,6 +84,19 @@ app.include_router(router)
 @app.exception_handler(GatewayError)
 async def gateway_error_handler(request: Request, exc: GatewayError) -> JSONResponse:
     return JSONResponse(status_code=exc.http_status, content=exc.to_dict())
+
+
+@app.exception_handler(Exception)
+async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    from privacy_gateway.adapters.snowflake import map_snowflake_exception
+
+    mapped = map_snowflake_exception(exc)
+    if mapped is not None:
+        return JSONResponse(status_code=mapped.http_status, content=mapped.to_dict())
+    return JSONResponse(
+        status_code=500,
+        content={"error": "INTERNAL_ERROR", "message": "An unexpected error occurred."},
+    )
 
 
 # Mount MCP transports last so REST routes win.

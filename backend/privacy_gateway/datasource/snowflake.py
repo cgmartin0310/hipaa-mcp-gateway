@@ -19,6 +19,17 @@ _PEM_BLOCK = re.compile(
     re.DOTALL,
 )
 _PAT_LIKE = re.compile(r"\b(?:pat|token)[=: ]+[A-Za-z0-9._\-]{8,}", re.IGNORECASE)
+HIGH_PRIVILEGE_ROLES = {
+    "ACCOUNTADMIN",
+    "SECURITYADMIN",
+    "ORGADMIN",
+    "SYSADMIN",
+    "USERADMIN",
+}
+
+
+def is_high_privilege_role(role: str | None) -> bool:
+    return (role or "").strip().upper() in HIGH_PRIVILEGE_ROLES
 
 
 @dataclass
@@ -234,16 +245,29 @@ def test_snowflake_connection(
         "Snowflake has no session-level read-only flag. Confirm this role holds USAGE and SELECT "
         "only. The gateway never pretends a session flag enforced read-only."
     )
-    if grants["inspected"] and not grants["is_readonly"]:
+    role_name = ident.get("role") or spec.role
+    high_privilege = is_high_privilege_role(role_name)
+    if high_privilege:
+        is_readonly: bool | None = False
+        warning = (
+            f"Active role {role_name} is a high-privilege Snowflake role. "
+            "Create a dedicated SELECT-only role and reconnect before querying PHI."
+        )
+    elif not grants["inspected"]:
+        is_readonly = None
+        warning = (
+            "SHOW GRANTS TO ROLE was restricted for this user. Review grants with an administrator. "
+            "Read-only status is unverified because grant inspection is unavailable."
+        )
+    elif not grants["is_readonly"]:
+        is_readonly = False
         warning = (
             "SHOW GRANTS reported write or ownership privileges on this role. "
             "Create a dedicated SELECT-only role and reconnect before querying PHI."
         )
-    elif not grants["inspected"]:
-        warning = (
-            "SHOW GRANTS TO ROLE was restricted for this user. Review grants with an administrator. "
-            "Read-only testing is not blocked solely because grant inspection is unavailable."
-        )
+    else:
+        is_readonly = True
+    grants = {**grants, "high_privilege_role": high_privilege, "is_readonly": is_readonly}
     return {
         "ok": True,
         "kind": "snowflake",
@@ -251,12 +275,12 @@ def test_snowflake_connection(
         "version": ident.get("version"),
         "database": ident.get("database") or spec.database,
         "username": ident.get("username") or spec.user,
-        "role": ident.get("role") or spec.role,
+        "role": role_name,
         "warehouse": ident.get("warehouse") or spec.warehouse,
         "schema": ident.get("schema") or spec.schema,
         "session_read_only": False,
         "session_read_only_supported": False,
-        "is_readonly": bool(grants["is_readonly"]) if grants["inspected"] else True,
+        "is_readonly": is_readonly,
         "privilege_warning": warning,
         "privilege_advisory": advisory,
         "privileges": grants,
@@ -274,9 +298,10 @@ def _normalize_row(row: Any) -> dict[str, Any]:
 def _grant_report(cur, role_name: str) -> dict[str, Any]:
     report = {
         "inspected": False,
-        "is_readonly": True,
+        "is_readonly": None,
         "write_privileges": [],
         "grant_count": 0,
+        "high_privilege_role": is_high_privilege_role(role_name),
     }
     if not role_name:
         return report
@@ -298,7 +323,7 @@ def _grant_report(cur, role_name: str) -> dict[str, Any]:
         report["is_readonly"] = not writes
     except Exception:
         report["inspected"] = False
-        report["is_readonly"] = True
+        report["is_readonly"] = None
     return report
 
 

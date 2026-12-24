@@ -267,8 +267,9 @@ th { color: var(--muted); font-weight: 550; font-size: 11px; text-transform: upp
   font-size: 11px;
   border: 1px solid var(--line);
 }
-.badge.needs_review, .badge.unclassified { color: #fbbf24; border-color: #fbbf24; }
+.badge.needs_review, .badge.unclassified, .badge.unverified { color: #fbbf24; border-color: #fbbf24; }
 .badge.approved { color: var(--ok); border-color: var(--ok); }
+.field-hint { margin: 6px 0 0; font-size: 12px; line-height: 1.4; }
 
 .table-wrap.tall { max-height: 560px; }
 .classification-table table { min-width: 860px; }

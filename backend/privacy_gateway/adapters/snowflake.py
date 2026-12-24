@@ -192,12 +192,15 @@ class SnowflakeAdapter:
         except GatewayError:
             raise
         except Exception as exc:
+            mapped = map_snowflake_exception(exc, self.secrets())
+            if mapped is not None:
+                raise mapped from None
             from privacy_gateway.datasource.snowflake import scrub_snowflake_secrets
 
             raise GatewayError(
-                "ADAPTER_ERROR",
+                "UPSTREAM_UNAVAILABLE",
                 "Could not connect to Snowflake. Check account, user, role, warehouse, and auth settings.",
-                http_status=500,
+                http_status=502,
                 details={"hint": scrub_snowflake_secrets(str(exc), self.secrets())[:240]},
             ) from None
 
@@ -231,6 +234,13 @@ class SnowflakeAdapter:
                 self._apply_session(cur)
                 cur.execute(rewritten)
                 return self._rows(cur)
+        except GatewayError:
+            raise
+        except Exception as exc:
+            mapped = map_snowflake_exception(exc, self.secrets())
+            if mapped is not None:
+                raise mapped from None
+            raise
         finally:
             conn.close()
 
@@ -244,6 +254,13 @@ class SnowflakeAdapter:
                 self._apply_session(cur)
                 cur.execute(rewritten, params)
                 return self._rows(cur)
+        except GatewayError:
+            raise
+        except Exception as exc:
+            mapped = map_snowflake_exception(exc, self.secrets())
+            if mapped is not None:
+                raise mapped from None
+            raise
         finally:
             conn.close()
 
@@ -367,6 +384,119 @@ def quote_policy_relations(
         )
         rewritten = pattern_two.sub(replacement_two, rewritten)
     return rewritten
+
+
+_TIMEOUT_TOKENS = (
+    "timeout",
+    "timed out",
+    "statement reached its statement or warehouse timeout",
+    "query timed out",
+)
+_PRIVILEGE_TOKENS = (
+    "insufficient privileges",
+    "not authorized",
+    "access denied",
+    "permission denied",
+    "sql access control error",
+    "does not exist or not authorized",
+)
+_SQL_TOKENS = (
+    "invalid identifier",
+    "syntax error",
+    "compilation error",
+    "sql compilation",
+    "unexpected",
+    "invalid expression",
+    "object does not exist",
+)
+_CONNECT_TOKENS = (
+    "could not connect",
+    "connection",
+    "network",
+    "name or service not known",
+    "failed to resolve",
+    "404",
+    "temporarily unavailable",
+)
+
+
+def map_snowflake_exception(exc: Exception, secrets: list[str] | None = None) -> GatewayError | None:
+    """Map Snowflake connector failures to sanitized GatewayError responses."""
+    try:
+        from snowflake.connector import errors as sf_errors
+    except ImportError:
+        sf_errors = None
+
+    snowflake_types: tuple[type, ...] = ()
+    if sf_errors is not None:
+        snowflake_types = (
+            sf_errors.Error,
+            sf_errors.DatabaseError,
+            sf_errors.ProgrammingError,
+            sf_errors.OperationalError,
+            sf_errors.InterfaceError,
+            sf_errors.IntegrityError,
+            sf_errors.InternalError,
+            sf_errors.DataError,
+            sf_errors.NotSupportedError,
+        )
+    if snowflake_types and not isinstance(exc, snowflake_types):
+        # Still map generic failures whose text is clearly a Snowflake SQL/connect error.
+        text = str(exc).lower()
+        if not any(token in text for token in _TIMEOUT_TOKENS + _PRIVILEGE_TOKENS + _SQL_TOKENS + _CONNECT_TOKENS):
+            return None
+    elif not snowflake_types:
+        return None
+
+    from privacy_gateway.datasource.snowflake import scrub_snowflake_secrets
+
+    raw = scrub_snowflake_secrets(str(exc), secrets)
+    lowered = raw.lower()
+    errno = getattr(exc, "errno", None)
+    sqlstate = getattr(exc, "sqlstate", None)
+    details = {key: value for key, value in {"errno": errno, "sqlstate": sqlstate}.items() if value not in (None, "", -1)}
+
+    if errno in {604, 630} or any(token in lowered for token in _TIMEOUT_TOKENS):
+        return GatewayError(
+            "QUERY_TIMEOUT",
+            "The Snowflake statement timed out.",
+            http_status=504,
+            details=details,
+        )
+    if sqlstate in {"42501", "28000"} or any(token in lowered for token in _PRIVILEGE_TOKENS):
+        return GatewayError(
+            "FORBIDDEN",
+            "The Snowflake role is not authorized to run this statement.",
+            http_status=403,
+            details=details,
+        )
+    programming = bool(sf_errors is not None and isinstance(exc, sf_errors.ProgrammingError))
+    if programming or sqlstate in {"42000", "42601", "42703"} or any(token in lowered for token in _SQL_TOKENS):
+        return GatewayError(
+            "SQL_ERROR",
+            "Snowflake rejected the SQL statement. Check identifiers, syntax, and approved columns.",
+            http_status=422,
+            details=details,
+        )
+    operational = bool(
+        sf_errors is not None
+        and isinstance(exc, (sf_errors.OperationalError, sf_errors.InterfaceError))
+    )
+    if operational or any(token in lowered for token in _CONNECT_TOKENS):
+        return GatewayError(
+            "UPSTREAM_UNAVAILABLE",
+            "Could not complete the Snowflake request. Check the account, warehouse, and network path.",
+            http_status=502,
+            details=details,
+        )
+    if snowflake_types and isinstance(exc, snowflake_types):
+        return GatewayError(
+            "SQL_ERROR",
+            "Snowflake rejected the SQL statement.",
+            http_status=422,
+            details=details,
+        )
+    return None
 
 
 def privilege_is_write(privilege: str | None) -> bool:

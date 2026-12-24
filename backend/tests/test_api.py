@@ -111,6 +111,86 @@ def test_rest_gateway_and_decode_ui_flow():
             },
         )
         assert tokenized.status_code == 200
+        from unittest.mock import patch
+
+        from privacy_gateway.adapters.snowflake import SnowflakeAdapter
+        from privacy_gateway.api import get_service
+        from privacy_gateway.policy.ast_guard import SqlGuard
+        from snowflake.connector.errors import InterfaceError, OperationalError, ProgrammingError
+        from tests.snowflake_fakes import FakeSnowflakeConnector
+
+        service = get_service()
+        original_adapter = service.adapter
+        original_guard = service.guard
+        snowflake_adapter = SnowflakeAdapter(
+            account="xy12345.us-east-1",
+            user="GATEWAY_SVC",
+            warehouse="ANALYTICS_WH",
+            database="CLINIC_DW",
+            schema="PREP",
+            role="GATEWAY_READONLY_ROLE",
+            auth_method="pat",
+            token="pat-secret-token-value-xyz",
+            catalog_database="CLINIC_DW",
+            quoted_relations=[("CLINIC_DW", "PREP", "APPOINTMENT")],
+        )
+        try:
+            service.adapter = snowflake_adapter
+            service.guard = SqlGuard(service.policy, source_database="CLINIC_DW")
+            cases = [
+                (
+                    ProgrammingError(
+                        msg='SQL compilation error: invalid identifier \'"AppointmentId"\' token=pat-secret-token-value-xyz',
+                        errno=904,
+                        sqlstate="42000",
+                    ),
+                    422,
+                    "SQL_ERROR",
+                ),
+                (
+                    ProgrammingError(
+                        msg="SQL access control error: Insufficient privileges to operate on table",
+                        errno=3001,
+                        sqlstate="42501",
+                    ),
+                    403,
+                    "FORBIDDEN",
+                ),
+                (
+                    OperationalError(
+                        msg="Statement reached its statement or warehouse timeout of 15 second(s)",
+                        errno=604,
+                    ),
+                    504,
+                    "QUERY_TIMEOUT",
+                ),
+                (
+                    InterfaceError(msg="Could not connect to Snowflake backend after 1 attempt(s)."),
+                    502,
+                    "UPSTREAM_UNAVAILABLE",
+                ),
+            ]
+            for error, status, code in cases:
+                fake = FakeSnowflakeConnector()
+                fake.execute_error = error
+                with patch("privacy_gateway.adapters.snowflake._import_connector", return_value=(fake, object)):
+                    failed = client.post(
+                        "/api/v1/query/tokenized",
+                        headers={"Authorization": "Bearer test-agent-token"},
+                        json={
+                            "sql": 'SELECT "PatientId", "Status" FROM CLINIC_DW.PREP.APPOINTMENT',
+                            "dialect": "snowflake",
+                        },
+                    )
+                assert failed.status_code == status, failed.text
+                detail = failed.json().get("detail") or failed.json()
+                assert detail["error"] == code
+                assert "pat-secret-token-value-xyz" not in failed.text
+                assert failed.status_code != 500
+        finally:
+            service.adapter = original_adapter
+            service.guard = original_guard
+            snowflake_adapter.close()
         assert tokenized.json()["decode_url"].endswith(tokenized.json()["session_id"])
         assert "DateOfBirth" not in str(tokenized.json()["rows"])
         assert "PatientFirstName" not in str(tokenized.json()["rows"])

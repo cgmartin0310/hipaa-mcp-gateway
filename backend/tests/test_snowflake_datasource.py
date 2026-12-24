@@ -217,6 +217,7 @@ def test_show_grants_restriction_does_not_block_probe(tmp_path):
             probe = service.test_datasource(_payload(pem), actor="privacy.officer")
         assert probe["ok"] is True
         assert probe["privileges"]["inspected"] is False
+        assert probe["is_readonly"] is None
         assert probe["privilege_warning"]
         _assert_no_snowflake_secrets(json.dumps(probe), pem)
     finally:
