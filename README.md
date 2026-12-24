@@ -50,7 +50,7 @@ Approved columns flagged `attach_on_human_decode` stay hidden from agents. Mode 
 1. Start the stack with Docker Compose (see below). The Decode UI is at http://localhost:8080.
 2. Sign in with the local Decode UI user from `.env.example`.
 3. Open **Data Source**. Choose **PostgreSQL** or **Snowflake**. For Postgres, paste a `postgresql://` URL or fill in host, port, database, username, and password. For Snowflake, enter account, user, role, warehouse, database, and schema, then RSA key-pair (recommended) or a programmatic access token. The Snowflake account identifier normally includes the region and cloud suffix, for example `xy12345.us-east-1` or `xy12345.east-us-2.azure`. Bare account locators such as `xy12345` return 404 from the Snowflake connector.
-4. Click **Test connection**. Confirm the warehouse version, privilege badge, and discovered schemas. Snowflake has no session-level read-only flag; the probe reports current role/warehouse and inspects `SHOW GRANTS TO ROLE` when allowed. If grant inspection is unavailable, the badge is **Read-only unverified** rather than a green read-only check. High-privilege roles such as `ACCOUNTADMIN` are reported as not read-only.
+4. If the gateway is already connected from `.env` or a saved source, use **Test active connection** on **Currently connected**. Step 1 is only for adding or switching to a different connection. Click **Test connection** after filling Step 1 to confirm the warehouse version, privilege badge, and discovered schemas. Snowflake has no session-level read-only flag; the probe reports current role/warehouse and inspects `SHOW GRANTS TO ROLE` when allowed. If grant inspection is unavailable, the badge is **Unverified** rather than a green read-only check. High-privilege roles such as `ACCOUNTADMIN` are reported as not read-only.
 5. Optionally copy the generated read-only role SQL. Postgres uses the `<READONLY_PASSWORD>` placeholder. Snowflake uses `<RSA_PUBLIC_KEY>` and least-privilege `USAGE` + `SELECT` grants. The gateway never creates credentials or auto-executes grants.
 6. Pick schemas, optionally enable bounded in-VPC sampling, then **Save, connect & scan**.
 7. Review **Schema & Classification → Needs Review**. Mode 1 and Mode 2 stay fail-closed until a human approves the new columns.
@@ -192,6 +192,7 @@ All `/api/v1/*` routes except login require `Authorization: Bearer <token>`.
 | POST | `/api/v1/classification/apply` | human | Save writable policy and reload |
 | GET | `/api/v1/datasource` | human | Active and saved Postgres or Snowflake sources (masked) |
 | POST | `/api/v1/datasource/test` | human | Test a Postgres URL/fields or a Snowflake account connection |
+| POST | `/api/v1/datasource/test-active` | human | Probe the currently active env or saved source with server-side credentials |
 | POST | `/api/v1/datasource/sql` | human | Generate read-only role SQL with credential placeholders only |
 | POST | `/api/v1/datasource/activate` | human | Encrypt, save, hot-swap, and optionally scan |
 | POST | `/api/v1/datasource/default` | human | Switch back to the example / environment source |

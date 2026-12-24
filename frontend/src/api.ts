@@ -79,6 +79,8 @@ export const api = {
   datasource: () => request<Json>('/api/v1/datasource'),
   datasourceTest: (body: Json) =>
     request<Json>('/api/v1/datasource/test', { method: 'POST', body: JSON.stringify(body) }),
+  datasourceTestActive: () =>
+    request<Json>('/api/v1/datasource/test-active', { method: 'POST' }),
   datasourceSql: (body: Json) =>
     request<Json>('/api/v1/datasource/sql', { method: 'POST', body: JSON.stringify(body) }),
   datasourceActivate: (body: Json) =>

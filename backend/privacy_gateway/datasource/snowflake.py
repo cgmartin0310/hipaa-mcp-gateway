@@ -32,6 +32,21 @@ def is_high_privilege_role(role: str | None) -> bool:
     return (role or "").strip().upper() in HIGH_PRIVILEGE_ROLES
 
 
+def snowflake_status_readonly(role: str | None, stored: bool | None = None) -> bool | None:
+    """Status-page privilege without a live grant inspection.
+
+    High-privilege roles are never treated as read-only. A stored True/False is
+    kept only when a prior probe confirmed it. Otherwise the status is unverified.
+    """
+    if is_high_privilege_role(role):
+        return False
+    if stored is True:
+        return True
+    if stored is False:
+        return False
+    return None
+
+
 @dataclass
 class SnowflakeSpec:
     account: str

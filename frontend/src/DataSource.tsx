@@ -24,12 +24,16 @@ type Probe = {
 
 type Step = 1 | 2 | 3
 
+const HIGH_PRIVILEGE_ROLES = new Set(['ACCOUNTADMIN', 'SECURITYADMIN', 'ORGADMIN', 'SYSADMIN', 'USERADMIN'])
+
 export function DataSourceConsole({
   onError,
   onReview,
+  onScan,
 }: {
   onError: (message: string) => void
   onReview: () => void
+  onScan: () => void
 }) {
   const [status, setStatus] = useState<Json | null>(null)
   const [step, setStep] = useState<Step>(1)
@@ -39,6 +43,9 @@ export function DataSourceConsole({
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [probe, setProbe] = useState<Probe | null>(null)
+  const [activeProbe, setActiveProbe] = useState<Probe | null>(null)
+  const [stepError, setStepError] = useState('')
+  const [activeError, setActiveError] = useState('')
   const [sql, setSql] = useState('')
   const [showSql, setShowSql] = useState(false)
   const [copiedSql, setCopiedSql] = useState(false)
@@ -58,10 +65,10 @@ export function DataSourceConsole({
     name: '',
     account: '',
     user: '',
-    role: 'GATEWAY_READONLY_ROLE',
-    warehouse: 'ANALYTICS_WH',
-    database: 'CLINIC_DW',
-    schema: 'PREP',
+    role: '',
+    warehouse: '',
+    database: '',
+    schema: '',
     private_key_pem: '',
     private_key_passphrase: '',
     token: '',
@@ -70,6 +77,8 @@ export function DataSourceConsole({
   const active = (status?.active || {}) as Json
   const saved = Array.isArray(status?.saved) ? (status?.saved as Json[]) : []
   const schemas = probe?.schemas || []
+  const activeKind = String(active.kind || status?.adapter || 'postgres')
+  const showActiveHint = activeKind === 'snowflake' || Boolean(status?.using_default)
 
   const payload = useMemo(() => {
     if (kind === 'snowflake') {
@@ -113,15 +122,18 @@ export function DataSourceConsole({
     void load().catch((err) => onError(err instanceof Error ? err.message : 'Failed to load data source'))
   }, [])
 
-  async function run(task: () => Promise<void>) {
+  async function run(task: () => Promise<void>, setLocalError?: (message: string) => void) {
     setBusy(true)
     setNotice('')
+    setLocalError?.('')
     onError('')
     try {
       await task()
       await load()
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Data source request failed')
+      const message = err instanceof Error ? err.message : 'Data source request failed'
+      onError(message)
+      setLocalError?.(message)
     } finally {
       setBusy(false)
     }
@@ -136,6 +148,7 @@ export function DataSourceConsole({
   function switchKind(next: SourceKind) {
     setKind(next)
     setProbe(null)
+    setStepError('')
     setSql('')
     setShowSql(false)
     setCopiedSql(false)
@@ -154,9 +167,9 @@ export function DataSourceConsole({
           <div className="value value-sm">{String(active.database || '—')}</div>
         </div>
         <div className="card kpi">
-          <div className="label">{String(active.kind || 'postgres') === 'snowflake' ? 'Account' : 'Host'}</div>
+          <div className="label">{activeKind === 'snowflake' ? 'Account' : 'Host'}</div>
           <div className="value value-sm">
-            {String(active.kind || '') === 'snowflake'
+            {activeKind === 'snowflake'
               ? String(active.account || active.host || '—')
               : active.host
                 ? `${active.host}:${active.port}`
@@ -165,7 +178,7 @@ export function DataSourceConsole({
         </div>
         <div className="card kpi">
           <div className="label">Privilege</div>
-          <div className="value value-sm">{privilegeSummary(active.is_readonly)}</div>
+          <div className="value value-sm">{privilegeSummary(active.is_readonly, active.role)}</div>
         </div>
       </div>
 
@@ -176,14 +189,25 @@ export function DataSourceConsole({
             <p className="muted">
               {status?.using_default
                 ? 'Using the example fixture or the environment default source.'
-                : String(active.kind || 'postgres') === 'snowflake'
+                : activeKind === 'snowflake'
                   ? `Saved Snowflake connection ${String(active.username || active.user || '')}@${String(active.account || active.database || '')}. Secrets stay encrypted at rest.`
                   : `Saved connection ${String(active.username || '')}@${String(active.database || '')}. Passwords stay encrypted at rest.`}
             </p>
+            {showActiveHint ? (
+              <p className="muted">
+                Step 1 is only for adding or switching to a different connection. It is not required to test or scan
+                the source that is already active.
+              </p>
+            ) : null}
             <div className="row">
-              <span className="badge kind">{String(active.kind || status?.adapter || 'postgres')}</span>
+              <span className="badge kind">{activeKind}</span>
               {active.warehouse ? <span className="pill">Warehouse {String(active.warehouse)}</span> : null}
               {active.role ? <span className="pill">Role {String(active.role)}</span> : null}
+              {activeKind === 'snowflake' && active.is_readonly !== true ? (
+                <span className={`badge ${activePrivilegeBadge(active).className}`}>
+                  {activePrivilegeBadge(active).label}
+                </span>
+              ) : null}
             </div>
           </div>
           <button className="btn" disabled={busy || Boolean(status?.using_default)} onClick={() => void run(async () => {
@@ -191,10 +215,25 @@ export function DataSourceConsole({
             setNotice('Switched back to the example / default data source.')
             setStep(1)
             setProbe(null)
+            setActiveProbe(null)
           })}>
             Use example / default source
           </button>
         </div>
+        <div className="row">
+          <button className="btn primary" disabled={busy} onClick={() => void run(async () => {
+            const result = await api.datasourceTestActive()
+            setActiveProbe(result as Probe)
+            setNotice('Active connection test succeeded. Review the diagnostic card below.')
+          }, setActiveError)}>
+            {busy ? 'Testing…' : 'Test active connection'}
+          </button>
+          <button className="btn" disabled={busy} onClick={onScan}>
+            Scan schema
+          </button>
+        </div>
+        {activeError ? <p className="error">{activeError}</p> : null}
+        {activeProbe ? <DiagnosticCard probe={activeProbe} /> : null}
         {saved.length ? (
           <div className="stack">
             {saved.map((item) => (
@@ -336,19 +375,35 @@ export function DataSourceConsole({
                 </div>
                 <div>
                   <label>Role</label>
-                  <input value={snowflake.role} onChange={(e) => setSnowflake({ ...snowflake, role: e.target.value })} />
+                  <input
+                    value={snowflake.role}
+                    onChange={(e) => setSnowflake({ ...snowflake, role: e.target.value })}
+                    placeholder="GATEWAY_READONLY_ROLE"
+                  />
                 </div>
                 <div>
                   <label>Warehouse</label>
-                  <input value={snowflake.warehouse} onChange={(e) => setSnowflake({ ...snowflake, warehouse: e.target.value })} />
+                  <input
+                    value={snowflake.warehouse}
+                    onChange={(e) => setSnowflake({ ...snowflake, warehouse: e.target.value })}
+                    placeholder="ANALYTICS_WH"
+                  />
                 </div>
                 <div>
                   <label>Database</label>
-                  <input value={snowflake.database} onChange={(e) => setSnowflake({ ...snowflake, database: e.target.value })} />
+                  <input
+                    value={snowflake.database}
+                    onChange={(e) => setSnowflake({ ...snowflake, database: e.target.value })}
+                    placeholder="CLINIC_DW"
+                  />
                 </div>
                 <div>
                   <label>Schema</label>
-                  <input value={snowflake.schema} onChange={(e) => setSnowflake({ ...snowflake, schema: e.target.value })} />
+                  <input
+                    value={snowflake.schema}
+                    onChange={(e) => setSnowflake({ ...snowflake, schema: e.target.value })}
+                    placeholder="PREP"
+                  />
                 </div>
               </div>
               <div className="row">
@@ -401,13 +456,14 @@ export function DataSourceConsole({
               const discovered = Array.isArray(result.schemas) ? (result.schemas as SchemaInfo[]) : []
               setSelectedSchemas(discovered.filter((item) => item.table_count > 0).map((item) => item.schema))
               setNotice('Connection succeeded. Review the diagnostic card, then continue to schema selection.')
-            })}>
+            }, setStepError)}>
               {busy ? 'Testing…' : 'Test connection'}
             </button>
             <button className="btn" disabled={busy} onClick={() => setShowSql((value) => !value)}>
               {showSql ? 'Hide read-only role SQL' : 'Show read-only role SQL'}
             </button>
           </div>
+          {stepError ? <p className="error">{stepError}</p> : null}
           {probe ? <DiagnosticCard probe={probe} /> : null}
           {probe ? (
             <button className="btn primary" onClick={() => setStep(2)}>
@@ -525,10 +581,24 @@ export function DataSourceConsole({
   )
 }
 
-function privilegeSummary(value: unknown) {
+function isHighPrivilegeRole(role: unknown) {
+  return HIGH_PRIVILEGE_ROLES.has(String(role || '').trim().toUpperCase())
+}
+
+function privilegeSummary(value: unknown, role?: unknown) {
   if (value === true) return 'Read-only'
-  if (value === false) return 'Review grants'
-  return 'Read-only unverified'
+  if (value === false) return isHighPrivilegeRole(role) ? 'High-privilege role' : 'Not read-only'
+  return 'Unverified'
+}
+
+function activePrivilegeBadge(active: Json) {
+  if (active.is_readonly === false) {
+    return {
+      className: 'needs_review',
+      label: isHighPrivilegeRole(active.role) ? 'High-privilege role' : 'Not read-only',
+    }
+  }
+  return { className: 'unverified', label: 'Unverified' }
 }
 
 function privilegeBadge(probe: Probe) {
@@ -536,14 +606,14 @@ function privilegeBadge(probe: Probe) {
     return { className: 'approved', label: 'Read-only role', border: 'ok-border' }
   }
   if (probe.is_readonly === false) {
-    const highPrivilege = /high-privilege/i.test(String(probe.privilege_warning || ''))
+    const highPrivilege = /high-privilege/i.test(String(probe.privilege_warning || '')) || isHighPrivilegeRole(probe.role)
     return {
       className: 'needs_review',
       label: highPrivilege ? 'High-privilege role' : 'Over-privileged role',
       border: 'warn-border',
     }
   }
-  return { className: 'unverified', label: 'Read-only unverified', border: 'warn-border' }
+  return { className: 'unverified', label: 'Unverified', border: 'warn-border' }
 }
 
 function DiagnosticCard({ probe }: { probe: Probe }) {

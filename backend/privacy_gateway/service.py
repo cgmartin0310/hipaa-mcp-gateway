@@ -17,6 +17,8 @@ from privacy_gateway.datasource.probe import test_connection
 from privacy_gateway.datasource.snowflake import (
     parse_snowflake_connection,
     scrub_snowflake_secrets,
+    snowflake_status_readonly,
+    spec_from_secret_payload,
     test_snowflake_connection,
 )
 from privacy_gateway.datasource.sqlgen import generate_readonly_sql, generate_snowflake_readonly_sql
@@ -128,19 +130,23 @@ class GatewayService:
                 "name": "Example / environment default",
                 "status": "active",
                 "is_default": True,
-                "is_readonly": True,
+                "is_readonly": self._status_readonly(default_meta),
             }
             if using_default
-            else {**active, "is_default": False}
+            else {**active, "is_default": False, "is_readonly": self._status_readonly(active)}
         )
+        saved = []
+        for item in self.datasources.list_public():
+            saved.append({**item, "is_readonly": self._status_readonly(item)})
         return {
             "active": current,
             "using_default": using_default,
-            "saved": self.datasources.list_public(),
+            "saved": saved,
             "default": {
                 "id": "default",
                 "name": "Example / environment default",
                 **default_meta,
+                "is_readonly": self._status_readonly(default_meta),
             },
             "adapter": getattr(self.adapter, "name", self.default_kind),
             "dialect": getattr(self.adapter, "dialect", "postgres"),
@@ -164,6 +170,18 @@ class GatewayService:
         meta = spec_from_dsn_masked(self.default_dsn)
         meta["kind"] = "postgres"
         return meta
+
+    def _status_readonly(self, meta: dict[str, Any] | None) -> bool | None:
+        payload = meta or {}
+        kind = str(payload.get("kind") or self.default_kind or "postgres").strip().lower()
+        if kind == "snowflake":
+            stored = payload.get("is_readonly")
+            stored_flag = stored if isinstance(stored, bool) else None
+            return snowflake_status_readonly(str(payload.get("role") or ""), stored_flag)
+        # Postgres adapters enforce session read-only; keep the historical default.
+        if "is_readonly" in payload:
+            return bool(payload.get("is_readonly"))
+        return True
 
     def _payload_kind(self, payload: dict[str, Any]) -> str:
         kind = str(payload.get("kind") or "").strip().lower()
@@ -235,6 +253,97 @@ class GatewayService:
         )
         return result
 
+    def test_active_datasource(self, *, actor: str) -> dict[str, Any]:
+        """Probe the currently active adapter using server-side credentials only."""
+        secret = self.datasources.active_secret()
+        if secret:
+            if secret.get("kind") == "snowflake":
+                spec = spec_from_secret_payload(secret)
+                return self._probe_active_snowflake(spec, actor=actor, source="saved")
+            spec = parse_dsn(str(secret.get("dsn") or ""))
+            return self._probe_active_postgres(spec, actor=actor, source="saved")
+        if self.default_kind == "snowflake":
+            spec = parse_snowflake_connection(self._default_snowflake_payload())
+            return self._probe_active_snowflake(spec, actor=actor, source="environment")
+        spec = parse_dsn(self.default_dsn)
+        return self._probe_active_postgres(spec, actor=actor, source="environment")
+
+    def _default_snowflake_payload(self) -> dict[str, Any]:
+        return {
+            "kind": "snowflake",
+            "account": self.settings.snowflake_account,
+            "user": self.settings.snowflake_user,
+            "username": self.settings.snowflake_user,
+            "role": self.settings.snowflake_role,
+            "warehouse": self.settings.snowflake_warehouse,
+            "database": self.settings.snowflake_database,
+            "schema": self.settings.snowflake_schema,
+            "auth_method": self.settings.snowflake_auth_method,
+            "private_key_pem": self.settings.snowflake_private_key_pem,
+            "private_key_passphrase": self.settings.snowflake_private_key_passphrase,
+            "token": self.settings.snowflake_pat,
+        }
+
+    def _probe_active_postgres(self, spec, *, actor: str, source: str) -> dict[str, Any]:
+        try:
+            result = test_connection(
+                spec,
+                statement_timeout_ms=self.settings.postgres_statement_timeout_ms,
+            )
+        except GatewayError as exc:
+            self.audit.append(
+                event_type="datasource_test_active",
+                actor=actor,
+                decision="blocked",
+                reason=scrub_secrets(
+                    f"Active {source} connection test failed for {spec.username}@{spec.host}:{spec.port}/{spec.database}: {exc.message}",
+                    [spec.password, spec.to_dsn()],
+                ),
+            )
+            raise
+        result["kind"] = "postgres"
+        result["source"] = source
+        self.audit.append(
+            event_type="datasource_test_active",
+            actor=actor,
+            decision="allowed",
+            reason=(
+                f"Active {source} connection test succeeded for {spec.username}@{spec.host}:{spec.port}/{spec.database}; "
+                f"readonly={result['is_readonly']}; schemas={len(result['schemas'])}."
+            ),
+        )
+        return result
+
+    def _probe_active_snowflake(self, spec, *, actor: str, source: str) -> dict[str, Any]:
+        try:
+            result = test_snowflake_connection(
+                spec,
+                statement_timeout_s=self.settings.snowflake_statement_timeout_s,
+            )
+        except GatewayError as exc:
+            self.audit.append(
+                event_type="datasource_test_active",
+                actor=actor,
+                decision="blocked",
+                reason=scrub_snowflake_secrets(
+                    f"Active {source} Snowflake connection test failed for {spec.user}@{spec.account}/{spec.database}: {exc.message}",
+                    spec.secrets(),
+                ),
+            )
+            raise
+        result["source"] = source
+        self.audit.append(
+            event_type="datasource_test_active",
+            actor=actor,
+            decision="allowed",
+            reason=(
+                f"Active {source} Snowflake connection test succeeded for {spec.user}@{spec.account}/{spec.database} "
+                f"role={spec.role or result.get('role')} warehouse={spec.warehouse or result.get('warehouse')} "
+                f"auth={spec.auth_method}; readonly={result['is_readonly']}; schemas={len(result['schemas'])}."
+            ),
+        )
+        return result
+
     def generate_datasource_sql(self, payload: dict[str, Any], *, actor: str) -> dict[str, Any]:
         if self._payload_kind(payload) == "snowflake" or str(payload.get("kind") or "").lower() == "snowflake":
             generated = generate_snowflake_readonly_sql(
@@ -291,7 +400,7 @@ class GatewayService:
             self._snapshot_default_policy()
             saved = self.datasources.save(
                 spec,
-                is_readonly=bool(probe["is_readonly"]),
+                is_readonly=probe["is_readonly"] if isinstance(probe.get("is_readonly"), bool) else False,
                 activate=True,
             )
             database = str(probe.get("database") or spec.database)
@@ -349,7 +458,7 @@ class GatewayService:
             self._snapshot_default_policy()
             saved = self.datasources.save_snowflake(
                 spec,
-                is_readonly=bool(probe["is_readonly"]),
+                is_readonly=probe.get("is_readonly"),
                 activate=True,
             )
             database = str(probe.get("database") or spec.database)

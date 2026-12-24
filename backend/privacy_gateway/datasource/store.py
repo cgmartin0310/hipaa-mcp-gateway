@@ -18,6 +18,27 @@ from privacy_gateway.vault.crypto import decrypt_json, derive_session_key, encry
 _STORE_KEY_INFO = "datasource-store-v1"
 
 
+def _encode_readonly(value: bool | None) -> int | None:
+    if value is True:
+        return 1
+    if value is False:
+        return 0
+    return None
+
+
+def _decode_readonly(value: Any, kind: str) -> bool | None:
+    if (kind or "postgres") != "snowflake":
+        return bool(value)
+    if value is None:
+        return None
+    number = int(value)
+    if number == 1:
+        return True
+    if number == 0:
+        return False
+    return None
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
@@ -40,7 +61,7 @@ class DatasourceStore:
                 username TEXT NOT NULL,
                 sslmode TEXT,
                 status TEXT NOT NULL,
-                is_readonly INTEGER NOT NULL,
+                is_readonly INTEGER,
                 is_active INTEGER NOT NULL,
                 nonce BLOB NOT NULL,
                 ciphertext BLOB NOT NULL,
@@ -75,6 +96,56 @@ class DatasourceStore:
         for name, decl in extras.items():
             if name not in existing:
                 self._con.execute(f"ALTER TABLE datasource_connections ADD COLUMN {name} {decl}")
+        self._relax_readonly_nullability()
+
+    def _relax_readonly_nullability(self) -> None:
+        info = {
+            row[1]: row for row in self._con.execute("PRAGMA table_info(datasource_connections)").fetchall()
+        }
+        readonly = info.get("is_readonly")
+        if not readonly or int(readonly[3] or 0) == 0:
+            return
+        self._con.execute("ALTER TABLE datasource_connections RENAME TO datasource_connections_legacy")
+        self._con.execute(
+            """
+            CREATE TABLE datasource_connections (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                host TEXT NOT NULL,
+                port INTEGER NOT NULL,
+                database TEXT NOT NULL,
+                username TEXT NOT NULL,
+                sslmode TEXT,
+                status TEXT NOT NULL,
+                is_readonly INTEGER,
+                is_active INTEGER NOT NULL,
+                nonce BLOB NOT NULL,
+                ciphertext BLOB NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'postgres',
+                account TEXT,
+                warehouse TEXT,
+                role TEXT,
+                auth_method TEXT,
+                schema_name TEXT
+            )
+            """
+        )
+        self._con.execute(
+            """
+            INSERT INTO datasource_connections(
+                id, name, host, port, database, username, sslmode, status,
+                is_readonly, is_active, nonce, ciphertext, created_at, updated_at,
+                kind, account, warehouse, role, auth_method, schema_name
+            )
+            SELECT id, name, host, port, database, username, sslmode, status,
+                   is_readonly, is_active, nonce, ciphertext, created_at, updated_at,
+                   COALESCE(kind, 'postgres'), account, warehouse, role, auth_method, schema_name
+            FROM datasource_connections_legacy
+            """
+        )
+        self._con.execute("DROP TABLE datasource_connections_legacy")
 
     def list_public(self) -> list[dict[str, Any]]:
         with self._lock:
@@ -129,7 +200,7 @@ class DatasourceStore:
         self,
         spec: ConnectionSpec,
         *,
-        is_readonly: bool,
+        is_readonly: bool | None,
         status: str = "saved",
         activate: bool = False,
         connection_id: str | None = None,
@@ -159,7 +230,7 @@ class DatasourceStore:
         self,
         spec: SnowflakeSpec,
         *,
-        is_readonly: bool,
+        is_readonly: bool | None,
         status: str = "saved",
         activate: bool = False,
         connection_id: str | None = None,
@@ -201,7 +272,7 @@ class DatasourceStore:
         auth_method: str | None,
         schema_name: str | None,
         secret: dict[str, Any],
-        is_readonly: bool,
+        is_readonly: bool | None,
         status: str,
         activate: bool,
         connection_id: str | None,
@@ -235,7 +306,7 @@ class DatasourceStore:
                 username,
                 sslmode,
                 "active" if activate else status,
-                1 if is_readonly else 0,
+                _encode_readonly(is_readonly),
                 1 if activate else 0,
                 nonce,
                 ciphertext,
@@ -277,7 +348,7 @@ class DatasourceStore:
                         username,
                         sslmode,
                         "active" if activate else status,
-                        1 if is_readonly else 0,
+                        _encode_readonly(is_readonly),
                         1 if activate else 0,
                         nonce,
                         ciphertext,
@@ -434,7 +505,7 @@ class DatasourceStore:
                 "username": row[5],
                 "sslmode": row[6],
                 "status": row[7],
-                "is_readonly": bool(row[8]),
+                "is_readonly": _decode_readonly(row[8], row[12] if len(row) > 12 and row[12] else "postgres"),
                 "is_active": bool(row[9]),
                 "created_at": row[10],
                 "updated_at": row[11],
@@ -459,7 +530,7 @@ class DatasourceStore:
                 "username": row[5],
                 "sslmode": row[6],
                 "status": row[7],
-                "is_readonly": bool(row[8]),
+                "is_readonly": _decode_readonly(row[8], row[14] if len(row) > 14 and row[14] else "postgres"),
                 "is_active": bool(row[9]),
                 "created_at": row[12],
                 "updated_at": row[13],
