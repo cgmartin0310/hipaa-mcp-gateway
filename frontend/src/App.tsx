@@ -599,6 +599,10 @@ export default function App() {
               setView('classification')
               void refresh()
             }}
+            onScan={() => {
+              setView('classification')
+              void refresh()
+            }}
           />
         ) : null}
 

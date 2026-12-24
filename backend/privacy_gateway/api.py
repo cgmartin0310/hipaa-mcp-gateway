@@ -409,6 +409,15 @@ def datasource_test(body: DatasourceBody, actor: str = Depends(require_human_onl
         raise
 
 
+@router.post("/api/v1/datasource/test-active")
+def datasource_test_active(actor: str = Depends(require_human_only)) -> dict[str, Any]:
+    try:
+        return get_service().test_active_datasource(actor=actor)
+    except GatewayError as exc:
+        _raise(exc)
+        raise
+
+
 @router.post("/api/v1/datasource/sql")
 def datasource_sql(body: ReadonlySqlBody, actor: str = Depends(require_human_only)) -> dict[str, Any]:
     try:
