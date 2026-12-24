@@ -2,14 +2,24 @@ import { useEffect, useMemo, useState } from 'react'
 import { api, type Json } from './api'
 
 type SchemaInfo = { schema: string; table_count: number }
+type SourceKind = 'postgres' | 'snowflake'
+type SnowflakeAuth = 'key_pair' | 'pat'
 
 type Probe = {
   ok?: boolean
+  kind?: string
   postgres_version?: string
+  snowflake_version?: string
+  version?: string
   is_readonly?: boolean
   privilege_warning?: string | null
+  privilege_advisory?: string | null
   schemas?: SchemaInfo[]
   session_read_only?: boolean
+  session_read_only_supported?: boolean
+  role?: string
+  warehouse?: string
+  database?: string
 }
 
 type Step = 1 | 2 | 3
@@ -23,12 +33,15 @@ export function DataSourceConsole({
 }) {
   const [status, setStatus] = useState<Json | null>(null)
   const [step, setStep] = useState<Step>(1)
+  const [kind, setKind] = useState<SourceKind>('postgres')
   const [mode, setMode] = useState<'fields' | 'url'>('fields')
+  const [authMethod, setAuthMethod] = useState<SnowflakeAuth>('key_pair')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [probe, setProbe] = useState<Probe | null>(null)
   const [sql, setSql] = useState('')
   const [showSql, setShowSql] = useState(false)
+  const [copiedSql, setCopiedSql] = useState(false)
   const [sample, setSample] = useState(false)
   const [selectedSchemas, setSelectedSchemas] = useState<string[]>([])
   const [form, setForm] = useState({
@@ -41,16 +54,46 @@ export function DataSourceConsole({
     sslmode: 'prefer',
     dsn: '',
   })
+  const [snowflake, setSnowflake] = useState({
+    name: '',
+    account: '',
+    user: '',
+    role: 'GATEWAY_READONLY_ROLE',
+    warehouse: 'ANALYTICS_WH',
+    database: 'CLINIC_DW',
+    schema: 'PREP',
+    private_key_pem: '',
+    private_key_passphrase: '',
+    token: '',
+  })
 
   const active = (status?.active || {}) as Json
   const saved = Array.isArray(status?.saved) ? (status?.saved as Json[]) : []
   const schemas = probe?.schemas || []
 
   const payload = useMemo(() => {
+    if (kind === 'snowflake') {
+      return {
+        kind: 'snowflake',
+        name: snowflake.name || snowflake.database,
+        account: snowflake.account,
+        user: snowflake.user,
+        username: snowflake.user,
+        role: snowflake.role,
+        warehouse: snowflake.warehouse,
+        database: snowflake.database,
+        schema: snowflake.schema,
+        auth_method: authMethod,
+        private_key_pem: authMethod === 'key_pair' ? snowflake.private_key_pem : undefined,
+        private_key_passphrase: authMethod === 'key_pair' ? snowflake.private_key_passphrase : undefined,
+        token: authMethod === 'pat' ? snowflake.token : undefined,
+      }
+    }
     if (mode === 'url') {
-      return { dsn: form.dsn, name: form.name || undefined }
+      return { kind: 'postgres', dsn: form.dsn, name: form.name || undefined }
     }
     return {
+      kind: 'postgres',
       name: form.name || form.database,
       host: form.host,
       port: Number(form.port || 5432),
@@ -59,7 +102,7 @@ export function DataSourceConsole({
       password: form.password,
       sslmode: form.sslmode,
     }
-  }, [form, mode])
+  }, [form, mode, kind, snowflake, authMethod])
 
   async function load() {
     const data = await api.datasource()
@@ -90,6 +133,15 @@ export function DataSourceConsole({
     )
   }
 
+  function switchKind(next: SourceKind) {
+    setKind(next)
+    setProbe(null)
+    setSql('')
+    setShowSql(false)
+    setCopiedSql(false)
+    setStep(1)
+  }
+
   return (
     <div className="stack">
       <div className="kpi-grid">
@@ -102,8 +154,14 @@ export function DataSourceConsole({
           <div className="value value-sm">{String(active.database || '—')}</div>
         </div>
         <div className="card kpi">
-          <div className="label">Host</div>
-          <div className="value value-sm">{active.host ? `${active.host}:${active.port}` : '—'}</div>
+          <div className="label">{String(active.kind || 'postgres') === 'snowflake' ? 'Account' : 'Host'}</div>
+          <div className="value value-sm">
+            {String(active.kind || '') === 'snowflake'
+              ? String(active.account || active.host || '—')
+              : active.host
+                ? `${active.host}:${active.port}`
+                : '—'}
+          </div>
         </div>
         <div className="card kpi">
           <div className="label">Privilege</div>
@@ -117,9 +175,16 @@ export function DataSourceConsole({
             <h3>Currently connected</h3>
             <p className="muted">
               {status?.using_default
-                ? 'Using the example fixture or POSTGRES_DSN from the environment.'
-                : `Saved connection ${String(active.username || '')}@${String(active.database || '')}. Passwords stay encrypted at rest.`}
+                ? 'Using the example fixture or the environment default source.'
+                : String(active.kind || 'postgres') === 'snowflake'
+                  ? `Saved Snowflake connection ${String(active.username || active.user || '')}@${String(active.account || active.database || '')}. Secrets stay encrypted at rest.`
+                  : `Saved connection ${String(active.username || '')}@${String(active.database || '')}. Passwords stay encrypted at rest.`}
             </p>
+            <div className="row">
+              <span className="badge kind">{String(active.kind || status?.adapter || 'postgres')}</span>
+              {active.warehouse ? <span className="pill">Warehouse {String(active.warehouse)}</span> : null}
+              {active.role ? <span className="pill">Role {String(active.role)}</span> : null}
+            </div>
           </div>
           <button className="btn" disabled={busy || Boolean(status?.using_default)} onClick={() => void run(async () => {
             await api.datasourceDefault()
@@ -136,8 +201,11 @@ export function DataSourceConsole({
               <div key={String(item.id)} className="row spread saved-row">
                 <div>
                   <strong>{String(item.name)}</strong>
+                  <span className="badge kind">{String(item.kind || 'postgres')}</span>
                   <p className="muted mono">
-                    {String(item.username)}@{String(item.host)}:{String(item.port)}/{String(item.database)}
+                    {String(item.kind || 'postgres') === 'snowflake'
+                      ? `${String(item.username || item.user)}@${String(item.account || item.host)}/${String(item.database)}${item.warehouse ? ` · ${String(item.warehouse)}` : ''}`
+                      : `${String(item.username)}@${String(item.host)}:${String(item.port)}/${String(item.database)}`}
                     {item.is_active ? ' · active' : ''}
                   </p>
                 </div>
@@ -179,61 +247,147 @@ export function DataSourceConsole({
       {step === 1 ? (
         <section className="card stack">
           <div className="row">
-            <button className={mode === 'fields' ? 'btn primary' : 'btn'} onClick={() => setMode('fields')}>
-              Structured fields
+            <button className={kind === 'postgres' ? 'btn primary' : 'btn'} onClick={() => switchKind('postgres')}>
+              PostgreSQL
             </button>
-            <button className={mode === 'url' ? 'btn primary' : 'btn'} onClick={() => setMode('url')}>
-              Paste Postgres URL
+            <button className={kind === 'snowflake' ? 'btn primary' : 'btn'} onClick={() => switchKind('snowflake')}>
+              Snowflake
             </button>
           </div>
-          {mode === 'fields' ? (
-            <div className="form-grid">
-              <div>
-                <label>Display name</label>
-                <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Clinic replica" />
+          {kind === 'postgres' ? (
+            <>
+              <div className="row">
+                <button className={mode === 'fields' ? 'btn primary' : 'btn'} onClick={() => setMode('fields')}>
+                  Structured fields
+                </button>
+                <button className={mode === 'url' ? 'btn primary' : 'btn'} onClick={() => setMode('url')}>
+                  Paste Postgres URL
+                </button>
               </div>
-              <div>
-                <label>Host</label>
-                <input value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} />
-              </div>
-              <div>
-                <label>Port</label>
-                <input value={form.port} onChange={(e) => setForm({ ...form, port: e.target.value })} />
-              </div>
-              <div>
-                <label>Database</label>
-                <input value={form.database} onChange={(e) => setForm({ ...form, database: e.target.value })} />
-              </div>
-              <div>
-                <label>Username</label>
-                <input value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} autoComplete="off" />
-              </div>
-              <div>
-                <label>Password</label>
-                <input type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} autoComplete="new-password" />
-              </div>
-              <div>
-                <label>SSL mode</label>
-                <select value={form.sslmode} onChange={(e) => setForm({ ...form, sslmode: e.target.value })}>
-                  <option value="disable">disable</option>
-                  <option value="allow">allow</option>
-                  <option value="prefer">prefer</option>
-                  <option value="require">require</option>
-                  <option value="verify-ca">verify-ca</option>
-                  <option value="verify-full">verify-full</option>
-                </select>
-              </div>
-            </div>
+              {mode === 'fields' ? (
+                <div className="form-grid">
+                  <div>
+                    <label>Display name</label>
+                    <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Clinic replica" />
+                  </div>
+                  <div>
+                    <label>Host</label>
+                    <input value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} />
+                  </div>
+                  <div>
+                    <label>Port</label>
+                    <input value={form.port} onChange={(e) => setForm({ ...form, port: e.target.value })} />
+                  </div>
+                  <div>
+                    <label>Database</label>
+                    <input value={form.database} onChange={(e) => setForm({ ...form, database: e.target.value })} />
+                  </div>
+                  <div>
+                    <label>Username</label>
+                    <input value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} autoComplete="off" />
+                  </div>
+                  <div>
+                    <label>Password</label>
+                    <input type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} autoComplete="new-password" />
+                  </div>
+                  <div>
+                    <label>SSL mode</label>
+                    <select value={form.sslmode} onChange={(e) => setForm({ ...form, sslmode: e.target.value })}>
+                      <option value="disable">disable</option>
+                      <option value="allow">allow</option>
+                      <option value="prefer">prefer</option>
+                      <option value="require">require</option>
+                      <option value="verify-ca">verify-ca</option>
+                      <option value="verify-full">verify-full</option>
+                    </select>
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <label>Postgres URL</label>
+                  <input
+                    value={form.dsn}
+                    onChange={(e) => setForm({ ...form, dsn: e.target.value })}
+                    placeholder="postgresql://reader@db.internal:5432/warehouse"
+                    autoComplete="off"
+                  />
+                </div>
+              )}
+            </>
           ) : (
-            <div>
-              <label>Postgres URL</label>
-              <input
-                value={form.dsn}
-                onChange={(e) => setForm({ ...form, dsn: e.target.value })}
-                placeholder="postgresql://reader@db.internal:5432/warehouse"
-                autoComplete="off"
-              />
-            </div>
+            <>
+              <div className="form-grid">
+                <div>
+                  <label>Display name</label>
+                  <input value={snowflake.name} onChange={(e) => setSnowflake({ ...snowflake, name: e.target.value })} placeholder="Analytics warehouse" />
+                </div>
+                <div>
+                  <label>Account identifier</label>
+                  <input value={snowflake.account} onChange={(e) => setSnowflake({ ...snowflake, account: e.target.value })} placeholder="xy12345.us-east-1" autoComplete="off" />
+                </div>
+                <div>
+                  <label>User</label>
+                  <input value={snowflake.user} onChange={(e) => setSnowflake({ ...snowflake, user: e.target.value })} placeholder="GATEWAY_SVC" autoComplete="off" />
+                </div>
+                <div>
+                  <label>Role</label>
+                  <input value={snowflake.role} onChange={(e) => setSnowflake({ ...snowflake, role: e.target.value })} />
+                </div>
+                <div>
+                  <label>Warehouse</label>
+                  <input value={snowflake.warehouse} onChange={(e) => setSnowflake({ ...snowflake, warehouse: e.target.value })} />
+                </div>
+                <div>
+                  <label>Database</label>
+                  <input value={snowflake.database} onChange={(e) => setSnowflake({ ...snowflake, database: e.target.value })} />
+                </div>
+                <div>
+                  <label>Schema</label>
+                  <input value={snowflake.schema} onChange={(e) => setSnowflake({ ...snowflake, schema: e.target.value })} />
+                </div>
+              </div>
+              <div className="row">
+                <button className={authMethod === 'key_pair' ? 'btn primary' : 'btn'} onClick={() => setAuthMethod('key_pair')}>
+                  RSA Key-Pair (recommended)
+                </button>
+                <button className={authMethod === 'pat' ? 'btn primary' : 'btn'} onClick={() => setAuthMethod('pat')}>
+                  Programmatic Access Token (PAT)
+                </button>
+              </div>
+              {authMethod === 'key_pair' ? (
+                <div className="stack">
+                  <div>
+                    <label>Private key PEM</label>
+                    <textarea
+                      value={snowflake.private_key_pem}
+                      onChange={(e) => setSnowflake({ ...snowflake, private_key_pem: e.target.value })}
+                      placeholder="<RSA_PRIVATE_KEY_PEM>"
+                      autoComplete="off"
+                    />
+                  </div>
+                  <div>
+                    <label>Private key passphrase (optional)</label>
+                    <input
+                      type="password"
+                      value={snowflake.private_key_passphrase}
+                      onChange={(e) => setSnowflake({ ...snowflake, private_key_passphrase: e.target.value })}
+                      autoComplete="new-password"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <label>Programmatic access token</label>
+                  <input
+                    type="password"
+                    value={snowflake.token}
+                    onChange={(e) => setSnowflake({ ...snowflake, token: e.target.value })}
+                    placeholder="<PAT_TOKEN>"
+                    autoComplete="off"
+                  />
+                </div>
+              )}
+            </>
           )}
           <div className="row">
             <button className="btn primary" disabled={busy} onClick={() => void run(async () => {
@@ -258,21 +412,44 @@ export function DataSourceConsole({
           {showSql ? (
             <div className="stack">
               <p className="muted">
-                Copy this into your database change process. The password stays the placeholder
-                `&lt;READONLY_PASSWORD&gt;` and is never generated or applied by the gateway.
+                {kind === 'snowflake'
+                  ? 'Copy this into your Snowflake change process. Review it with your administrator. The gateway never auto-executes grants and never generates a private key or PAT.'
+                  : 'Copy this into your database change process. The password stays the placeholder `<READONLY_PASSWORD>` and is never generated or applied by the gateway.'}
               </p>
-              <button className="btn" disabled={busy} onClick={() => void run(async () => {
-                const database = mode === 'url' ? guessDatabase(form.dsn) : form.database
-                const schemaList = selectedSchemas.length ? selectedSchemas : ['public']
-                const result = await api.datasourceSql({
-                  database,
-                  schemas: schemaList,
-                  role_name: 'gateway_reader',
-                })
-                setSql(String(result.sql || ''))
-              })}>
-                Generate SQL snippet
-              </button>
+              <div className="row">
+                <button className="btn" disabled={busy} onClick={() => void run(async () => {
+                  if (kind === 'snowflake') {
+                    const schemaList = selectedSchemas.length ? selectedSchemas : [snowflake.schema || 'PREP']
+                    const result = await api.datasourceSql({
+                      kind: 'snowflake',
+                      database: snowflake.database,
+                      schemas: schemaList,
+                      role_name: snowflake.role || 'GATEWAY_READONLY_ROLE',
+                      warehouse: snowflake.warehouse || 'ANALYTICS_WH',
+                      svc_user: snowflake.user || 'GATEWAY_SVC',
+                    })
+                    setSql(String(result.sql || ''))
+                    return
+                  }
+                  const database = mode === 'url' ? guessDatabase(form.dsn) : form.database
+                  const schemaList = selectedSchemas.length ? selectedSchemas : ['public']
+                  const result = await api.datasourceSql({
+                    kind: 'postgres',
+                    database,
+                    schemas: schemaList,
+                    role_name: 'gateway_reader',
+                  })
+                  setSql(String(result.sql || ''))
+                })}>
+                  Generate SQL snippet
+                </button>
+                {sql ? (
+                  <button className="btn" onClick={() => void navigator.clipboard.writeText(sql).then(() => setCopiedSql(true))}>
+                    Copy SQL
+                  </button>
+                ) : null}
+                {copiedSql ? <span className="ok">Copied</span> : null}
+              </div>
               {sql ? <pre className="mono diff">{sql}</pre> : null}
             </div>
           ) : null}
@@ -344,6 +521,7 @@ export function DataSourceConsole({
 }
 
 function DiagnosticCard({ probe }: { probe: Probe }) {
+  const snowflake = probe.kind === 'snowflake'
   return (
     <div className={`diag ${probe.is_readonly ? 'ok-border' : 'warn-border'}`}>
       <div className="row">
@@ -351,8 +529,16 @@ function DiagnosticCard({ probe }: { probe: Probe }) {
           {probe.is_readonly ? 'Read-only role' : 'Over-privileged role'}
         </span>
         {probe.session_read_only ? <span className="pill">Session read-only</span> : null}
+        {snowflake ? <span className="pill">No session read-only flag</span> : null}
+        {probe.role ? <span className="pill">Role {probe.role}</span> : null}
+        {probe.warehouse ? <span className="pill">Warehouse {probe.warehouse}</span> : null}
       </div>
-      <p className="muted">{probe.postgres_version || 'PostgreSQL version unavailable'}</p>
+      <p className="muted">
+        {snowflake
+          ? probe.snowflake_version || probe.version || 'Snowflake version unavailable'
+          : probe.postgres_version || 'PostgreSQL version unavailable'}
+      </p>
+      {probe.privilege_advisory ? <p className="muted">{probe.privilege_advisory}</p> : null}
       {probe.privilege_warning ? <p className="error">{probe.privilege_warning}</p> : null}
       <div className="row">
         {(probe.schemas || []).map((item) => (

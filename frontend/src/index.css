@@ -359,6 +359,8 @@ pre.diff { max-height: 520px; overflow: auto; white-space: pre-wrap; }
 }
 textarea.notes { min-height: 72px; }
 .badge.human-only { color: var(--accent-2); border-color: var(--accent-2); margin-left: 6px; }
+.badge.kind { margin-left: 8px; text-transform: lowercase; color: var(--accent); border-color: var(--accent); }
+.saved-row .badge.kind { margin-left: 8px; }
 th.human-only, td.human-only { background: color-mix(in srgb, var(--accent-2) 10%, transparent); }
 .legend { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 pre.snippet { max-height: 360px; overflow: auto; white-space: pre-wrap; background: var(--bg-soft); padding: 12px; border-radius: 12px; }

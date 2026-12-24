@@ -6,15 +6,24 @@ from privacy_gateway.policy.loader import Policy, policy_from_document
 from privacy_gateway.policy.models import Catalog, PolicyDocument
 
 
-def bootstrap_policy(*, database: str, schema: str, default_k: int = 5) -> Policy:
+def bootstrap_policy(
+    *,
+    database: str,
+    schema: str,
+    default_k: int = 5,
+    dialect: str = "postgres",
+) -> Policy:
+    dialect_name = (dialect or "postgres").strip().lower()
+    if dialect_name in {"postgresql", "psql"}:
+        dialect_name = "postgres"
     document = PolicyDocument(
         version=1,
         name=f"onboarded_{database}",
         example=False,
-        dialect_default="postgres",
+        dialect_default=dialect_name,
         default_k=default_k,
         quoted_identifiers=True,
-        catalog=Catalog(database=database, schema_name=schema or "public"),
+        catalog=Catalog(database=database, schema_name=schema or ("PUBLIC" if dialect_name == "snowflake" else "public")),
         denied_objects=[],
         allowed_tables={},
     )

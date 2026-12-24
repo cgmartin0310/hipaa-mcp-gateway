@@ -14,7 +14,12 @@ from privacy_gateway.audit.log import AuditLog
 from privacy_gateway.datasource.bootstrap import bootstrap_policy, catalog_matches_database
 from privacy_gateway.datasource.dsn import parse_connection, parse_dsn, scrub_secrets, spec_from_dsn_masked
 from privacy_gateway.datasource.probe import test_connection
-from privacy_gateway.datasource.sqlgen import generate_readonly_sql
+from privacy_gateway.datasource.snowflake import (
+    parse_snowflake_connection,
+    scrub_snowflake_secrets,
+    test_snowflake_connection,
+)
+from privacy_gateway.datasource.sqlgen import generate_readonly_sql, generate_snowflake_readonly_sql
 from privacy_gateway.datasource.store import DatasourceStore
 from privacy_gateway.errors import GatewayError, PolicyViolation
 from privacy_gateway.modes.aggregate import strip_leaky_columns, suppress_small_groups
@@ -56,6 +61,7 @@ class GatewayService:
         )
         self._swap_lock = threading.Lock()
         self.default_dsn = settings.postgres_dsn
+        self.default_kind = (settings.database_adapter or "postgres").lower()
 
     def replace_policy(self, policy: Policy) -> None:
         self.policy = policy
@@ -100,7 +106,7 @@ class GatewayService:
 
     def datasource_status(self) -> dict[str, Any]:
         active = self.datasources.active_public()
-        default_meta = spec_from_dsn_masked(self.default_dsn)
+        default_meta = self._default_source_meta()
         using_default = active is None
         current = (
             {
@@ -123,9 +129,40 @@ class GatewayService:
                 "name": "Example / environment default",
                 **default_meta,
             },
+            "adapter": getattr(self.adapter, "name", self.default_kind),
+            "dialect": getattr(self.adapter, "dialect", "postgres"),
         }
 
+    def _default_source_meta(self) -> dict[str, Any]:
+        if self.default_kind == "snowflake":
+            return {
+                "kind": "snowflake",
+                "account": self.settings.snowflake_account,
+                "host": self.settings.snowflake_account,
+                "port": 443,
+                "user": self.settings.snowflake_user,
+                "username": self.settings.snowflake_user,
+                "role": self.settings.snowflake_role,
+                "warehouse": self.settings.snowflake_warehouse,
+                "database": self.settings.snowflake_database,
+                "schema": self.settings.snowflake_schema,
+                "auth_method": self.settings.snowflake_auth_method,
+            }
+        meta = spec_from_dsn_masked(self.default_dsn)
+        meta["kind"] = "postgres"
+        return meta
+
+    def _payload_kind(self, payload: dict[str, Any]) -> str:
+        kind = str(payload.get("kind") or "").strip().lower()
+        if kind in {"snowflake", "postgres"}:
+            return kind
+        if payload.get("account") or payload.get("auth_method") or payload.get("private_key_pem") or payload.get("token"):
+            return "snowflake"
+        return "postgres"
+
     def test_datasource(self, payload: dict[str, Any], *, actor: str) -> dict[str, Any]:
+        if self._payload_kind(payload) == "snowflake":
+            return self._test_snowflake_datasource(payload, actor=actor)
         spec = parse_connection(payload)
         try:
             result = test_connection(
@@ -143,6 +180,7 @@ class GatewayService:
                 ),
             )
             raise
+        result["kind"] = "postgres"
         self.audit.append(
             event_type="datasource_test",
             actor=actor,
@@ -154,13 +192,64 @@ class GatewayService:
         )
         return result
 
+    def _test_snowflake_datasource(self, payload: dict[str, Any], *, actor: str) -> dict[str, Any]:
+        spec = parse_snowflake_connection(payload)
+        try:
+            result = test_snowflake_connection(
+                spec,
+                statement_timeout_s=self.settings.snowflake_statement_timeout_s,
+            )
+        except GatewayError as exc:
+            self.audit.append(
+                event_type="datasource_test",
+                actor=actor,
+                decision="blocked",
+                reason=scrub_snowflake_secrets(
+                    f"Snowflake connection test failed for {spec.user}@{spec.account}/{spec.database}: {exc.message}",
+                    spec.secrets(),
+                ),
+            )
+            raise
+        self.audit.append(
+            event_type="datasource_test",
+            actor=actor,
+            decision="allowed",
+            reason=(
+                f"Snowflake connection test succeeded for {spec.user}@{spec.account}/{spec.database} "
+                f"role={spec.role or result.get('role')} warehouse={spec.warehouse or result.get('warehouse')} "
+                f"auth={spec.auth_method}; readonly={result['is_readonly']}; schemas={len(result['schemas'])}."
+            ),
+        )
+        return result
+
     def generate_datasource_sql(self, payload: dict[str, Any], *, actor: str) -> dict[str, Any]:
+        if self._payload_kind(payload) == "snowflake" or str(payload.get("kind") or "").lower() == "snowflake":
+            generated = generate_snowflake_readonly_sql(
+                database=str(payload.get("database") or ""),
+                schemas=[str(item) for item in (payload.get("schemas") or [])],
+                role_name=str(payload.get("role_name") or "GATEWAY_READONLY_ROLE"),
+                warehouse=str(payload.get("warehouse") or "ANALYTICS_WH"),
+                svc_user=str(payload.get("svc_user") or payload.get("user") or "GATEWAY_SVC"),
+                tables=[str(item) for item in (payload.get("tables") or [])],
+                rsa_public_key=str(payload.get("rsa_public_key") or "<RSA_PUBLIC_KEY>"),
+            )
+            self.audit.append(
+                event_type="datasource_sql",
+                actor=actor,
+                decision="allowed",
+                reason=(
+                    f"Generated Snowflake read-only role SQL for database {generated['database']} "
+                    f"role {generated['role_name']} with RSA public key placeholder only."
+                ),
+            )
+            return generated
         generated = generate_readonly_sql(
             database=str(payload.get("database") or ""),
             schemas=[str(item) for item in (payload.get("schemas") or [])],
             role_name=str(payload.get("role_name") or "gateway_reader"),
             tables=[str(item) for item in (payload.get("tables") or [])],
         )
+        generated["kind"] = "postgres"
         self.audit.append(
             event_type="datasource_sql",
             actor=actor,
@@ -173,6 +262,8 @@ class GatewayService:
         return generated
 
     def activate_datasource(self, payload: dict[str, Any], *, actor: str) -> dict[str, Any]:
+        if self._payload_kind(payload) == "snowflake":
+            return self._activate_snowflake_datasource(payload, actor=actor)
         spec = parse_connection(payload)
         probe = self.test_datasource(payload, actor=actor)
         schemas = [str(item).strip() for item in (payload.get("schemas") or []) if str(item).strip()]
@@ -191,15 +282,16 @@ class GatewayService:
                 activate=True,
             )
             database = str(probe.get("database") or spec.database)
-            if not catalog_matches_database(self.policy, database):
+            if not catalog_matches_database(self.policy, database) or self.policy.document.dialect_default != "postgres":
                 policy = bootstrap_policy(
                     database=database,
                     schema=schemas[0] if schemas else "public",
                     default_k=self.settings.default_k,
+                    dialect="postgres",
                 )
                 self._write_policy(policy)
                 self.replace_policy(policy)
-            self._swap_adapter(spec.to_dsn())
+            self._swap_adapter(kind="postgres", dsn=spec.to_dsn())
 
         scan_result = None
         if scan:
@@ -227,22 +319,110 @@ class GatewayService:
             "needs_review": (scan_result or {}).get("kpis", {}).get("needs_review"),
         }
 
+    def _activate_snowflake_datasource(self, payload: dict[str, Any], *, actor: str) -> dict[str, Any]:
+        spec = parse_snowflake_connection(payload)
+        probe = self._test_snowflake_datasource(payload, actor=actor)
+        schemas = [str(item).strip() for item in (payload.get("schemas") or []) if str(item).strip()]
+        if not schemas:
+            schemas = [row["schema"] for row in probe["schemas"] if row.get("table_count")]
+        if not schemas and probe["schemas"]:
+            schemas = [probe["schemas"][0]["schema"]]
+        if not schemas and spec.schema:
+            schemas = [spec.schema]
+        sample_patterns = bool(payload.get("sample_patterns"))
+        scan = bool(payload.get("scan", True))
+
+        with self._swap_lock:
+            self._snapshot_default_policy()
+            saved = self.datasources.save_snowflake(
+                spec,
+                is_readonly=bool(probe["is_readonly"]),
+                activate=True,
+            )
+            database = str(probe.get("database") or spec.database)
+            if not catalog_matches_database(self.policy, database) or self.policy.document.dialect_default != "snowflake":
+                policy = bootstrap_policy(
+                    database=database,
+                    schema=schemas[0] if schemas else (spec.schema or "PUBLIC"),
+                    default_k=self.settings.default_k,
+                    dialect="snowflake",
+                )
+                self._write_policy(policy)
+                self.replace_policy(policy)
+            self._swap_adapter(kind="snowflake", snowflake=spec.to_secret_payload())
+
+        scan_result = None
+        if scan:
+            scan_result = self.scan_schema(
+                sample_patterns=sample_patterns,
+                schemas=schemas,
+                actor=actor,
+            )
+            self._write_policy(self.policy)
+
+        self.audit.append(
+            event_type="datasource_activate",
+            actor=actor,
+            decision="allowed",
+            reason=(
+                f"Activated Snowflake data source {spec.user}@{spec.account}/{spec.database} "
+                f"role={spec.role} warehouse={spec.warehouse} auth={spec.auth_method}; "
+                f"readonly={probe['is_readonly']}; scanned={scan}."
+            ),
+        )
+        return {
+            "connection": saved,
+            "probe": {k: v for k, v in probe.items() if k != "connection"},
+            "scan": scan_result,
+            "active": self.datasource_status()["active"],
+            "needs_review": (scan_result or {}).get("kpis", {}).get("needs_review"),
+        }
+
     def activate_saved_datasource(self, connection_id: str, *, actor: str) -> dict[str, Any]:
+        kind = self.datasources.kind_for(connection_id)
+        if kind == "snowflake":
+            spec = self.datasources.snowflake_spec_for(connection_id)
+            probe = test_snowflake_connection(
+                spec, statement_timeout_s=self.settings.snowflake_statement_timeout_s
+            )
+            with self._swap_lock:
+                self._snapshot_default_policy()
+                saved = self.datasources.activate(connection_id)
+                database = str(probe.get("database") or spec.database)
+                if not catalog_matches_database(self.policy, database) or self.policy.document.dialect_default != "snowflake":
+                    policy = bootstrap_policy(
+                        database=database,
+                        schema=self.policy.document.catalog.schema_name or spec.schema or "PUBLIC",
+                        default_k=self.settings.default_k,
+                        dialect="snowflake",
+                    )
+                    self._write_policy(policy)
+                    self.replace_policy(policy)
+                self._swap_adapter(kind="snowflake", snowflake=spec.to_secret_payload())
+            self.audit.append(
+                event_type="datasource_activate",
+                actor=actor,
+                decision="allowed",
+                reason=f"Activated saved Snowflake data source {spec.user}@{spec.account}/{spec.database}.",
+            )
+            return {"connection": saved, "active": self.datasource_status()["active"], "probe": probe}
+
         spec = self.datasources.spec_for(connection_id)
         probe = test_connection(spec, statement_timeout_ms=self.settings.postgres_statement_timeout_ms)
         with self._swap_lock:
             self._snapshot_default_policy()
             saved = self.datasources.activate(connection_id)
             database = str(probe.get("database") or spec.database)
-            if not catalog_matches_database(self.policy, database):
+            if not catalog_matches_database(self.policy, database) or self.policy.document.dialect_default != "postgres":
                 policy = bootstrap_policy(
                     database=database,
                     schema=self.policy.document.catalog.schema_name or "public",
                     default_k=self.settings.default_k,
+                    dialect="postgres",
                 )
                 self._write_policy(policy)
                 self.replace_policy(policy)
-            self._swap_adapter(spec.to_dsn())
+            self._swap_adapter(kind="postgres", dsn=spec.to_dsn())
         self.audit.append(
             event_type="datasource_activate",
             actor=actor,
@@ -255,7 +435,7 @@ class GatewayService:
         with self._swap_lock:
             self.datasources.deactivate_all()
             self._restore_default_policy()
-            self._swap_adapter(self.default_dsn)
+            self._swap_adapter(kind=self.default_kind, dsn=self.default_dsn if self.default_kind == "postgres" else None)
         self.audit.append(
             event_type="datasource_default",
             actor=actor,
@@ -270,16 +450,40 @@ class GatewayService:
         self.datasources.delete(connection_id)
         if was_active:
             self.use_default_datasource(actor=actor)
+        target = (
+            f"{public.get('username')}@{public.get('account') or public.get('host')}/{public.get('database')}"
+        )
         self.audit.append(
             event_type="datasource_delete",
             actor=actor,
             decision="allowed",
-            reason=f"Removed saved data source {public['username']}@{public['host']}/{public['database']}.",
+            reason=f"Removed saved data source {target}.",
         )
         return {"deleted": public, "active": self.datasource_status()["active"]}
 
     def restore_active_datasource(self) -> None:
-        dsn = self.datasources.active_dsn()
+        secret = self.datasources.active_secret()
+        if not secret:
+            return
+        if secret.get("kind") == "snowflake":
+            spec_db = str(secret.get("database") or "")
+            if not catalog_matches_database(self.policy, spec_db) or self.policy.document.dialect_default != "snowflake":
+                policy = bootstrap_policy(
+                    database=spec_db,
+                    schema=str(secret.get("schema") or self.policy.document.catalog.schema_name or "PUBLIC"),
+                    default_k=self.settings.default_k,
+                    dialect="snowflake",
+                )
+                sidecar = self.classifications.sidecar_path
+                if sidecar.exists():
+                    try:
+                        policy = load_policy(sidecar)
+                    except Exception:
+                        pass
+                self.replace_policy(policy)
+            self._swap_adapter(kind="snowflake", snowflake=secret)
+            return
+        dsn = str(secret.get("dsn") or "")
         if not dsn:
             return
         spec = parse_dsn(dsn)
@@ -296,12 +500,21 @@ class GatewayService:
                 except Exception:
                     pass
             self.replace_policy(policy)
-        self._swap_adapter(dsn)
+        self._swap_adapter(kind="postgres", dsn=dsn)
 
-    def _swap_adapter(self, dsn: str) -> None:
-        adapter = create_adapter(self.settings, self.policy, dsn=dsn)
+    def _swap_adapter(
+        self,
+        dsn: str | None = None,
+        *,
+        kind: str | None = None,
+        snowflake: dict[str, Any] | None = None,
+    ) -> None:
+        adapter = create_adapter(self.settings, self.policy, dsn=dsn, kind=kind, snowflake=snowflake)
         previous = self.adapter
         self.adapter = adapter
+        dialect = getattr(adapter, "dialect", None)
+        if dialect and self.policy.document.dialect_default != dialect:
+            self.policy.document.dialect_default = dialect
         try:
             previous.close()
         except Exception:
@@ -311,6 +524,14 @@ class GatewayService:
         if not hasattr(self.adapter, "catalog_database"):
             return
         self.adapter.catalog_database = self.policy.document.catalog.database
+        if getattr(self.adapter, "dialect", "") == "snowflake":
+            self.adapter.quoted_relations = [
+                (table.database, table.schema_name, table.table)
+                for table in self.policy.document.allowed_tables.values()
+            ]
+            if hasattr(self.adapter, "quoted_identifiers"):
+                self.adapter.quoted_identifiers = bool(self.policy.document.quoted_identifiers)
+            return
         self.adapter.quoted_relations = [
             (table.schema_name, table.table) for table in self.policy.document.allowed_tables.values()
         ]
@@ -356,6 +577,7 @@ class GatewayService:
         dialect: str | None = None,
         actor: str = "agent",
     ) -> dict[str, Any]:
+        dialect = dialect or getattr(self.adapter, "dialect", None)
         try:
             guard = self.guard.analyze(sql, mode="mode1", dialect=dialect)
         except PolicyViolation as exc:
@@ -407,6 +629,7 @@ class GatewayService:
         session_id: str | None = None,
         actor: str = "agent",
     ) -> dict[str, Any]:
+        dialect = dialect or getattr(self.adapter, "dialect", None)
         try:
             guard = self.guard.analyze(sql, mode="mode2", dialect=dialect)
         except PolicyViolation as exc:

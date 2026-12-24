@@ -106,7 +106,9 @@ def scrub_secrets(text: str | None, secrets: list[str] | None = None) -> str:
                 cleaned = cleaned.replace(encoded, "***")
     cleaned = _PASSWORD_IN_URL.sub(r"\1***\3", cleaned)
     cleaned = _DSN_IN_TEXT.sub(_mask_dsn_match, cleaned)
-    return cleaned
+    from privacy_gateway.datasource.snowflake import scrub_snowflake_secrets
+
+    return scrub_snowflake_secrets(cleaned, secrets)
 
 
 def _mask_dsn_match(match: re.Match[str]) -> str:

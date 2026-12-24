@@ -162,18 +162,35 @@ def fetch_source_rows(
 
     select_cols = [entity] + [c for c in columns if c.lower() != entity.lower()]
     select_sql = ", ".join(quote_ident(c, quoted) for c in select_cols)
-    relation = f"{quote_ident(source.schema_name, quoted)}.{quote_ident(source.table, quoted)}"
+    dialect = str(getattr(adapter, "dialect", "postgres") or "postgres").lower()
     entity_sql = quote_ident(entity, quoted)
     limit = max(1, min(int(max_rows), max(len(entity_keys) * 8, len(entity_keys))))
-    sql = (
-        f"SELECT DISTINCT ON ({entity_sql}) {select_sql} "
-        f"FROM {relation} "
-        f"WHERE {entity_sql} = ANY(%s) "
-        f"ORDER BY {entity_sql} "
-        f"LIMIT %s"
-    )
+    if dialect == "snowflake":
+        relation = ".".join(
+            quote_ident(part, quoted)
+            for part in (source.database, source.schema_name, source.table)
+            if part
+        )
+        placeholders = ", ".join(["%s"] * len(entity_keys))
+        sql = (
+            f"SELECT {select_sql} "
+            f"FROM {relation} "
+            f"WHERE {entity_sql} IN ({placeholders}) "
+            f"LIMIT %s"
+        )
+        params: tuple | list = tuple(entity_keys) + (limit,)
+    else:
+        relation = f"{quote_ident(source.schema_name, quoted)}.{quote_ident(source.table, quoted)}"
+        sql = (
+            f"SELECT DISTINCT ON ({entity_sql}) {select_sql} "
+            f"FROM {relation} "
+            f"WHERE {entity_sql} = ANY(%s) "
+            f"ORDER BY {entity_sql} "
+            f"LIMIT %s"
+        )
+        params = (list(entity_keys), limit)
     try:
-        _cols, rows = adapter.execute_params(sql, (list(entity_keys), limit))
+        _cols, rows = adapter.execute_params(sql, params)
     except Exception:
         warnings.append(
             f"Human-only enrichment could not read {source.table}. "

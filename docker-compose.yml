@@ -40,6 +40,18 @@ services:
       # Inside Compose the bundled fixture hostname is `postgres`, not localhost.
       POSTGRES_DSN: ${POSTGRES_DSN:-postgresql://gateway:gateway@postgres:5432/clinic_dw}
       POSTGRES_STATEMENT_TIMEOUT_MS: ${POSTGRES_STATEMENT_TIMEOUT_MS:-15000}
+      # Optional Snowflake source. Blank defaults keep Compose on the synthetic Postgres fixture.
+      SNOWFLAKE_ACCOUNT: ${SNOWFLAKE_ACCOUNT:-}
+      SNOWFLAKE_USER: ${SNOWFLAKE_USER:-}
+      SNOWFLAKE_ROLE: ${SNOWFLAKE_ROLE:-}
+      SNOWFLAKE_WAREHOUSE: ${SNOWFLAKE_WAREHOUSE:-}
+      SNOWFLAKE_DATABASE: ${SNOWFLAKE_DATABASE:-}
+      SNOWFLAKE_SCHEMA: ${SNOWFLAKE_SCHEMA:-}
+      SNOWFLAKE_AUTH_METHOD: ${SNOWFLAKE_AUTH_METHOD:-key_pair}
+      SNOWFLAKE_PAT: ${SNOWFLAKE_PAT:-}
+      SNOWFLAKE_PRIVATE_KEY_PEM: ${SNOWFLAKE_PRIVATE_KEY_PEM:-}
+      SNOWFLAKE_PRIVATE_KEY_PASSPHRASE: ${SNOWFLAKE_PRIVATE_KEY_PASSPHRASE:-}
+      SNOWFLAKE_STATEMENT_TIMEOUT_S: ${SNOWFLAKE_STATEMENT_TIMEOUT_S:-15}
       VAULT_BACKEND: ${VAULT_BACKEND:-postgres}
       # Vault stays on its own database even when the queried source changes.
       VAULT_POSTGRES_DSN: ${VAULT_POSTGRES_DSN:-postgresql://gateway:gateway@postgres:5432/gateway_vault}

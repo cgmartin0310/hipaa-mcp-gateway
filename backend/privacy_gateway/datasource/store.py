@@ -1,4 +1,4 @@
-"""AES-256-GCM persistence for saved PostgreSQL connections."""
+"""AES-256-GCM persistence for saved PostgreSQL and Snowflake connections."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from privacy_gateway.datasource.dsn import ConnectionSpec, parse_dsn
+from privacy_gateway.datasource.snowflake import SnowflakeSpec, spec_from_secret_payload
 from privacy_gateway.errors import GatewayError, NotFoundError
 from privacy_gateway.vault.crypto import decrypt_json, derive_session_key, encrypt_json
 
@@ -56,14 +57,32 @@ class DatasourceStore:
             )
             """
         )
+        self._ensure_columns()
         self._con.commit()
+
+    def _ensure_columns(self) -> None:
+        existing = {
+            row[1] for row in self._con.execute("PRAGMA table_info(datasource_connections)").fetchall()
+        }
+        extras = {
+            "kind": "TEXT NOT NULL DEFAULT 'postgres'",
+            "account": "TEXT",
+            "warehouse": "TEXT",
+            "role": "TEXT",
+            "auth_method": "TEXT",
+            "schema_name": "TEXT",
+        }
+        for name, decl in extras.items():
+            if name not in existing:
+                self._con.execute(f"ALTER TABLE datasource_connections ADD COLUMN {name} {decl}")
 
     def list_public(self) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._con.execute(
                 """
                 SELECT id, name, host, port, database, username, sslmode, status,
-                       is_readonly, is_active, created_at, updated_at
+                       is_readonly, is_active, created_at, updated_at,
+                       kind, account, warehouse, role, auth_method, schema_name
                 FROM datasource_connections
                 ORDER BY updated_at DESC
                 """
@@ -79,7 +98,8 @@ class DatasourceStore:
             row = self._con.execute(
                 """
                 SELECT id, name, host, port, database, username, sslmode, status,
-                       is_readonly, is_active, created_at, updated_at
+                       is_readonly, is_active, created_at, updated_at,
+                       kind, account, warehouse, role, auth_method, schema_name
                 FROM datasource_connections
                 WHERE is_active = 1
                 LIMIT 1
@@ -88,13 +108,22 @@ class DatasourceStore:
         return self._public_list_row(row) if row else None
 
     def active_dsn(self) -> str | None:
+        payload = self.active_secret()
+        if not payload:
+            return None
+        if payload.get("kind") == "snowflake":
+            return None
+        dsn = payload.get("dsn")
+        return str(dsn) if dsn else None
+
+    def active_secret(self) -> dict[str, Any] | None:
         with self._lock:
             row = self._con.execute(
                 "SELECT nonce, ciphertext FROM datasource_connections WHERE is_active = 1 LIMIT 1"
             ).fetchone()
         if not row:
             return None
-        return self._decrypt(row[0], row[1])
+        return self._decrypt_payload(row[0], row[1])
 
     def save(
         self,
@@ -105,8 +134,81 @@ class DatasourceStore:
         activate: bool = False,
         connection_id: str | None = None,
     ) -> dict[str, Any]:
+        return self._save_record(
+            kind="postgres",
+            name=spec.name or spec.database,
+            host=spec.host,
+            port=spec.port,
+            database=spec.database,
+            username=spec.username,
+            sslmode=spec.sslmode,
+            account=None,
+            warehouse=None,
+            role=None,
+            auth_method=None,
+            schema_name=None,
+            secret={"kind": "postgres", "dsn": spec.to_dsn()},
+            is_readonly=is_readonly,
+            status=status,
+            activate=activate,
+            connection_id=connection_id,
+            match=("postgres", spec.host, spec.port, spec.database, spec.username),
+        )
+
+    def save_snowflake(
+        self,
+        spec: SnowflakeSpec,
+        *,
+        is_readonly: bool,
+        status: str = "saved",
+        activate: bool = False,
+        connection_id: str | None = None,
+    ) -> dict[str, Any]:
+        return self._save_record(
+            kind="snowflake",
+            name=spec.name or spec.database or spec.account,
+            host=spec.account,
+            port=443,
+            database=spec.database,
+            username=spec.user,
+            sslmode=None,
+            account=spec.account,
+            warehouse=spec.warehouse,
+            role=spec.role,
+            auth_method=spec.auth_method,
+            schema_name=spec.schema,
+            secret=spec.to_secret_payload(),
+            is_readonly=is_readonly,
+            status=status,
+            activate=activate,
+            connection_id=connection_id,
+            match=("snowflake", spec.account, 443, spec.database, spec.user),
+        )
+
+    def _save_record(
+        self,
+        *,
+        kind: str,
+        name: str,
+        host: str,
+        port: int,
+        database: str,
+        username: str,
+        sslmode: str | None,
+        account: str | None,
+        warehouse: str | None,
+        role: str | None,
+        auth_method: str | None,
+        schema_name: str | None,
+        secret: dict[str, Any],
+        is_readonly: bool,
+        status: str,
+        activate: bool,
+        connection_id: str | None,
+        match: tuple,
+    ) -> dict[str, Any]:
         now = _now()
-        nonce, ciphertext = self._encrypt(spec.to_dsn())
+        nonce, ciphertext = self._encrypt_payload(secret)
         with self._lock:
             existing = None
             if connection_id:
@@ -118,54 +220,62 @@ class DatasourceStore:
                 existing = self._con.execute(
                     """
                     SELECT id FROM datasource_connections
-                    WHERE host = ? AND port = ? AND database = ? AND username = ?
+                    WHERE COALESCE(kind, 'postgres') = ? AND host = ? AND port = ? AND database = ? AND username = ?
                     """,
-                    (spec.host, spec.port, spec.database, spec.username),
+                    match,
                 ).fetchone()
             conn_id = existing[0] if existing else (connection_id or uuid.uuid4().hex)
             if activate:
                 self._con.execute("UPDATE datasource_connections SET is_active = 0")
+            values = (
+                name,
+                host,
+                port,
+                database,
+                username,
+                sslmode,
+                "active" if activate else status,
+                1 if is_readonly else 0,
+                1 if activate else 0,
+                nonce,
+                ciphertext,
+                now,
+                kind,
+                account,
+                warehouse,
+                role,
+                auth_method,
+                schema_name,
+            )
             if existing:
                 self._con.execute(
                     """
                     UPDATE datasource_connections
                     SET name = ?, host = ?, port = ?, database = ?, username = ?, sslmode = ?,
                         status = ?, is_readonly = ?, is_active = ?, nonce = ?, ciphertext = ?,
-                        updated_at = ?
+                        updated_at = ?, kind = ?, account = ?, warehouse = ?, role = ?,
+                        auth_method = ?, schema_name = ?
                     WHERE id = ?
                     """,
-                    (
-                        spec.name or spec.database,
-                        spec.host,
-                        spec.port,
-                        spec.database,
-                        spec.username,
-                        spec.sslmode,
-                        "active" if activate else status,
-                        1 if is_readonly else 0,
-                        1 if activate else 0,
-                        nonce,
-                        ciphertext,
-                        now,
-                        conn_id,
-                    ),
+                    (*values, conn_id),
                 )
             else:
                 self._con.execute(
                     """
                     INSERT INTO datasource_connections(
                         id, name, host, port, database, username, sslmode, status,
-                        is_readonly, is_active, nonce, ciphertext, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        is_readonly, is_active, nonce, ciphertext, created_at, updated_at,
+                        kind, account, warehouse, role, auth_method, schema_name
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         conn_id,
-                        spec.name or spec.database,
-                        spec.host,
-                        spec.port,
-                        spec.database,
-                        spec.username,
-                        spec.sslmode,
+                        name,
+                        host,
+                        port,
+                        database,
+                        username,
+                        sslmode,
                         "active" if activate else status,
                         1 if is_readonly else 0,
                         1 if activate else 0,
@@ -173,6 +283,12 @@ class DatasourceStore:
                         ciphertext,
                         now,
                         now,
+                        kind,
+                        account,
+                        warehouse,
+                        role,
+                        auth_method,
+                        schema_name,
                     ),
                 )
             self._con.commit()
@@ -204,18 +320,51 @@ class DatasourceStore:
         return public
 
     def decrypt_dsn(self, connection_id: str) -> str:
+        payload = self.decrypt_secret(connection_id)
+        dsn = payload.get("dsn")
+        if not dsn:
+            raise GatewayError(
+                "DATASOURCE_DECRYPT_FAILED",
+                "Saved connection credentials could not be decrypted.",
+                http_status=500,
+            )
+        return str(dsn)
+
+    def decrypt_secret(self, connection_id: str) -> dict[str, Any]:
         row = self._fetch(connection_id)
-        return self._decrypt(row[10], row[11])
+        return self._decrypt_payload(row[10], row[11])
 
     def spec_for(self, connection_id: str) -> ConnectionSpec:
-        return parse_dsn(self.decrypt_dsn(connection_id))
+        payload = self.decrypt_secret(connection_id)
+        if payload.get("kind") == "snowflake":
+            raise GatewayError(
+                "INVALID_CONNECTION",
+                "That saved connection is Snowflake, not PostgreSQL.",
+                http_status=400,
+            )
+        return parse_dsn(str(payload.get("dsn") or ""))
+
+    def snowflake_spec_for(self, connection_id: str) -> SnowflakeSpec:
+        payload = self.decrypt_secret(connection_id)
+        if payload.get("kind") != "snowflake":
+            raise GatewayError(
+                "INVALID_CONNECTION",
+                "That saved connection is not Snowflake.",
+                http_status=400,
+            )
+        return spec_from_secret_payload(payload)
+
+    def kind_for(self, connection_id: str) -> str:
+        public = self.get_public(connection_id)
+        return str(public.get("kind") or "postgres")
 
     def _fetch(self, connection_id: str) -> tuple:
         with self._lock:
             row = self._con.execute(
                 """
                 SELECT id, name, host, port, database, username, sslmode, status,
-                       is_readonly, is_active, nonce, ciphertext, created_at, updated_at
+                       is_readonly, is_active, nonce, ciphertext, created_at, updated_at,
+                       kind, account, warehouse, role, auth_method, schema_name
                 FROM datasource_connections
                 WHERE id = ?
                 """,
@@ -225,59 +374,100 @@ class DatasourceStore:
             raise NotFoundError("Saved connection was not found.")
         return row
 
-    def _encrypt(self, dsn: str) -> tuple[bytes, bytes]:
-        payload = json.dumps({"dsn": dsn}, separators=(",", ":")).encode("utf-8")
-        return encrypt_json(self._key, payload)
+    def _encrypt_payload(self, payload: dict[str, Any]) -> tuple[bytes, bytes]:
+        raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        return encrypt_json(self._key, raw)
 
-    def _decrypt(self, nonce: bytes, ciphertext: bytes) -> str:
+    def _encrypt(self, dsn: str) -> tuple[bytes, bytes]:
+        return self._encrypt_payload({"kind": "postgres", "dsn": dsn})
+
+    def _decrypt_payload(self, nonce: bytes, ciphertext: bytes) -> dict[str, Any]:
         try:
             raw = decrypt_json(self._key, nonce, ciphertext)
             payload = json.loads(raw.decode("utf-8"))
-            dsn = payload.get("dsn")
         except Exception as exc:
             raise GatewayError(
                 "DATASOURCE_DECRYPT_FAILED",
                 "Saved connection credentials could not be decrypted.",
                 http_status=500,
             ) from exc
-        if not dsn:
+        if not isinstance(payload, dict):
             raise GatewayError(
                 "DATASOURCE_DECRYPT_FAILED",
                 "Saved connection credentials could not be decrypted.",
                 http_status=500,
             )
-        return str(dsn)
+        if payload.get("dsn") and not payload.get("kind"):
+            payload["kind"] = "postgres"
+        if payload.get("kind") == "snowflake":
+            return payload
+        if not payload.get("dsn"):
+            raise GatewayError(
+                "DATASOURCE_DECRYPT_FAILED",
+                "Saved connection credentials could not be decrypted.",
+                http_status=500,
+            )
+        return payload
+
+    def _decrypt(self, nonce: bytes, ciphertext: bytes) -> str:
+        payload = self._decrypt_payload(nonce, ciphertext)
+        return str(payload.get("dsn") or "")
 
     @staticmethod
-    def _public_list_row(row: tuple) -> dict[str, Any]:
-        return {
-            "id": row[0],
-            "name": row[1],
-            "host": row[2],
-            "port": row[3],
-            "database": row[4],
-            "username": row[5],
-            "sslmode": row[6],
-            "status": row[7],
-            "is_readonly": bool(row[8]),
-            "is_active": bool(row[9]),
-            "created_at": row[10],
-            "updated_at": row[11],
-        }
+    def _decorate_public(payload: dict[str, Any]) -> dict[str, Any]:
+        kind = payload.get("kind") or "postgres"
+        payload["kind"] = kind
+        if kind == "snowflake":
+            payload["account"] = payload.get("account") or payload.get("host")
+            payload["user"] = payload.get("username")
+        return payload
 
-    @staticmethod
-    def _public_fetch_row(row: tuple) -> dict[str, Any]:
-        return {
-            "id": row[0],
-            "name": row[1],
-            "host": row[2],
-            "port": row[3],
-            "database": row[4],
-            "username": row[5],
-            "sslmode": row[6],
-            "status": row[7],
-            "is_readonly": bool(row[8]),
-            "is_active": bool(row[9]),
-            "created_at": row[12],
-            "updated_at": row[13],
-        }
+    @classmethod
+    def _public_list_row(cls, row: tuple) -> dict[str, Any]:
+        return cls._decorate_public(
+            {
+                "id": row[0],
+                "name": row[1],
+                "host": row[2],
+                "port": row[3],
+                "database": row[4],
+                "username": row[5],
+                "sslmode": row[6],
+                "status": row[7],
+                "is_readonly": bool(row[8]),
+                "is_active": bool(row[9]),
+                "created_at": row[10],
+                "updated_at": row[11],
+                "kind": row[12] if len(row) > 12 and row[12] else "postgres",
+                "account": row[13] if len(row) > 13 else None,
+                "warehouse": row[14] if len(row) > 14 else None,
+                "role": row[15] if len(row) > 15 else None,
+                "auth_method": row[16] if len(row) > 16 else None,
+                "schema": row[17] if len(row) > 17 else None,
+            }
+        )
+
+    @classmethod
+    def _public_fetch_row(cls, row: tuple) -> dict[str, Any]:
+        return cls._decorate_public(
+            {
+                "id": row[0],
+                "name": row[1],
+                "host": row[2],
+                "port": row[3],
+                "database": row[4],
+                "username": row[5],
+                "sslmode": row[6],
+                "status": row[7],
+                "is_readonly": bool(row[8]),
+                "is_active": bool(row[9]),
+                "created_at": row[12],
+                "updated_at": row[13],
+                "kind": row[14] if len(row) > 14 and row[14] else "postgres",
+                "account": row[15] if len(row) > 15 else None,
+                "warehouse": row[16] if len(row) > 16 else None,
+                "role": row[17] if len(row) > 17 else None,
+                "auth_method": row[18] if len(row) > 18 else None,
+                "schema": row[19] if len(row) > 19 else None,
+            }
+        )

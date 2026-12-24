@@ -48,6 +48,18 @@ class Settings(BaseSettings):
     postgres_dsn: str = "postgresql://gateway:gateway@localhost:5432/clinic_dw"
     postgres_statement_timeout_ms: int = 15000
 
+    snowflake_account: str = ""
+    snowflake_user: str = ""
+    snowflake_role: str = ""
+    snowflake_warehouse: str = ""
+    snowflake_database: str = ""
+    snowflake_schema: str = ""
+    snowflake_auth_method: str = "key_pair"
+    snowflake_pat: str = ""
+    snowflake_private_key_pem: str = ""
+    snowflake_private_key_passphrase: str = ""
+    snowflake_statement_timeout_s: int = 15
+
     mcp_allowed_hosts: str = "localhost:*,127.0.0.1:*"
     mcp_allowed_origins: str = "http://localhost:*,http://127.0.0.1:*"
 
