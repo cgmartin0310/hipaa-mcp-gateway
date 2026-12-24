@@ -11,7 +11,7 @@ type Probe = {
   postgres_version?: string
   snowflake_version?: string
   version?: string
-  is_readonly?: boolean
+  is_readonly?: boolean | null
   privilege_warning?: string | null
   privilege_advisory?: string | null
   schemas?: SchemaInfo[]
@@ -165,7 +165,7 @@ export function DataSourceConsole({
         </div>
         <div className="card kpi">
           <div className="label">Privilege</div>
-          <div className="value value-sm">{active.is_readonly ? 'Read-only' : 'Review grants'}</div>
+          <div className="value value-sm">{privilegeSummary(active.is_readonly)}</div>
         </div>
       </div>
 
@@ -324,6 +324,11 @@ export function DataSourceConsole({
                 <div>
                   <label>Account identifier</label>
                   <input value={snowflake.account} onChange={(e) => setSnowflake({ ...snowflake, account: e.target.value })} placeholder="xy12345.us-east-1" autoComplete="off" />
+                  <p className="muted field-hint">
+                    Include the region and cloud suffix, for example <span className="mono">xy12345.us-east-1</span> or{' '}
+                    <span className="mono">xy12345.east-us-2.azure</span>. Bare account locators such as{' '}
+                    <span className="mono">xy12345</span> return 404 from the Snowflake connector.
+                  </p>
                 </div>
                 <div>
                   <label>User</label>
@@ -520,13 +525,35 @@ export function DataSourceConsole({
   )
 }
 
+function privilegeSummary(value: unknown) {
+  if (value === true) return 'Read-only'
+  if (value === false) return 'Review grants'
+  return 'Read-only unverified'
+}
+
+function privilegeBadge(probe: Probe) {
+  if (probe.is_readonly === true) {
+    return { className: 'approved', label: 'Read-only role', border: 'ok-border' }
+  }
+  if (probe.is_readonly === false) {
+    const highPrivilege = /high-privilege/i.test(String(probe.privilege_warning || ''))
+    return {
+      className: 'needs_review',
+      label: highPrivilege ? 'High-privilege role' : 'Over-privileged role',
+      border: 'warn-border',
+    }
+  }
+  return { className: 'unverified', label: 'Read-only unverified', border: 'warn-border' }
+}
+
 function DiagnosticCard({ probe }: { probe: Probe }) {
   const snowflake = probe.kind === 'snowflake'
+  const badge = privilegeBadge(probe)
   return (
-    <div className={`diag ${probe.is_readonly ? 'ok-border' : 'warn-border'}`}>
+    <div className={`diag ${badge.border}`}>
       <div className="row">
-        <span className={`badge ${probe.is_readonly ? 'approved' : 'needs_review'}`}>
-          {probe.is_readonly ? 'Read-only role' : 'Over-privileged role'}
+        <span className={`badge ${badge.className}`}>
+          {badge.label}
         </span>
         {probe.session_read_only ? <span className="pill">Session read-only</span> : null}
         {snowflake ? <span className="pill">No session read-only flag</span> : null}

@@ -76,6 +76,8 @@ class FakeSnowflakeCursor:
             self.description = [("status",)]
             self._rows = [{"status": "ok"}]
             return
+        if self.connection.execute_error is not None and lowered.startswith("select"):
+            raise self.connection.execute_error
         self.description = [("STATUS",)]
         self._rows = [{"STATUS": "ok"}]
 
@@ -97,6 +99,7 @@ class FakeSnowflakeConnection:
         self.statements: list[tuple[str, Any]] = []
         self.closed = False
         self.restrict_grants = False
+        self.execute_error: Exception | None = None
         self.grants = [
             {"privilege": "USAGE", "granted_on": "WAREHOUSE", "name": "ANALYTICS_WH"},
             {"privilege": "SELECT", "granted_on": "TABLE", "name": "CLINIC_DW.PREP.APPOINTMENT"},
@@ -115,6 +118,8 @@ class FakeSnowflakeConnector:
         self.connections: list[FakeSnowflakeConnection] = []
         self.restrict_grants = False
         self.fail_with: Exception | None = None
+        self.execute_error: Exception | None = None
+        self.role: str | None = None
         self.grants: list[dict[str, Any]] | None = None
 
     def connect(self, **kwargs: Any) -> FakeSnowflakeConnection:
@@ -123,6 +128,9 @@ class FakeSnowflakeConnector:
             raise self.fail_with
         conn = FakeSnowflakeConnection(**kwargs)
         conn.restrict_grants = self.restrict_grants
+        conn.execute_error = self.execute_error
+        if self.role:
+            conn.role = self.role
         if self.grants is not None:
             conn.grants = list(self.grants)
         self.connections.append(conn)

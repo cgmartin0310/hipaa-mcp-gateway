@@ -34,7 +34,12 @@ def _svc() -> GatewayService:
 def _error(exc: Exception) -> dict[str, Any]:
     if isinstance(exc, GatewayError):
         return exc.to_dict()
-    return {"error": "INTERNAL_ERROR", "message": str(exc)}
+    from privacy_gateway.adapters.snowflake import map_snowflake_exception
+
+    mapped = map_snowflake_exception(exc)
+    if mapped is not None:
+        return mapped.to_dict()
+    return {"error": "INTERNAL_ERROR", "message": "An unexpected error occurred."}
 
 
 @mcp.tool()

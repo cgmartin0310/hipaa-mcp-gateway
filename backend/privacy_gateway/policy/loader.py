@@ -54,9 +54,15 @@ class Policy:
         return None
 
     def resolve_table(
-        self, database: str | None, schema: str | None, table: str | None
+        self,
+        database: str | None,
+        schema: str | None,
+        table: str | None,
+        *,
+        source_database: str | None = None,
     ) -> TablePolicy:
-        denied = self.match_denied(database, schema, table)
+        effective_database = database or source_database
+        denied = self.match_denied(effective_database, schema, table)
         if denied:
             raise PolicyViolation(
                 denied.reason,
@@ -75,17 +81,33 @@ class Policy:
                 "No tables are approved for this data source yet. "
                 "Scan the schema and approve Safe Harbor classifications before querying. "
                 "Gateway fails closed.",
-                details={"table": table, "database": database, "schema": schema},
+                details={"table": table, "database": effective_database, "schema": schema},
             )
         policy = self._tables.get(_norm(table))
         if policy is None:
             raise PolicyViolation(
                 f"Table '{table}' is not on the allowlist. Gateway fails closed.",
-                details={"table": table, "database": database, "schema": schema},
+                details={"table": table, "database": effective_database, "schema": schema},
             )
-        if database and _norm(database) != _norm(policy.database):
+        catalog_mismatch = bool(
+            source_database and _norm(source_database) != _norm(policy.database)
+        )
+        if catalog_mismatch and not database:
             raise PolicyViolation(
-                f"Database '{database}' is not allowlisted for table '{table}'.",
+                "Unqualified table references are blocked when the active source database "
+                f"'{source_database}' does not match the policy catalog '{policy.database}'. "
+                "Use a fully qualified DATABASE.SCHEMA.TABLE name.",
+                details={
+                    "table": table,
+                    "schema": schema,
+                    "source_database": source_database,
+                    "policy_database": policy.database,
+                },
+            )
+        check_database = effective_database
+        if check_database and _norm(check_database) != _norm(policy.database):
+            raise PolicyViolation(
+                f"Database '{check_database}' is not allowlisted for table '{table}'.",
             )
         if schema and _norm(schema) != _norm(policy.schema_name):
             raise PolicyViolation(

@@ -7,6 +7,7 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
+from privacy_gateway.datasource.dsn import parse_dsn
 from privacy_gateway.errors import GatewayError
 
 
@@ -28,6 +29,10 @@ class PostgresAdapter:
         self.statement_timeout_ms = statement_timeout_ms
         self.catalog_database = catalog_database
         self.quoted_relations = quoted_relations or []
+        try:
+            self.database = parse_dsn(dsn).database
+        except Exception:
+            self.database = catalog_database or ""
 
     def _connect(self) -> psycopg.Connection:
         conn = psycopg.connect(self.dsn, row_factory=dict_row, autocommit=True)

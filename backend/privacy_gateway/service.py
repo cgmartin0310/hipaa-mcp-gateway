@@ -46,7 +46,7 @@ class GatewayService:
         self.adapter = adapter
         self.vault = vault
         self.audit = audit
-        self.guard = SqlGuard(policy)
+        self.guard = SqlGuard(policy, source_database=self._source_database())
         self.master_key = decode_master_key(settings.vault_master_key)
         from privacy_gateway.classify.store import ClassificationStore
 
@@ -65,9 +65,22 @@ class GatewayService:
 
     def replace_policy(self, policy: Policy) -> None:
         self.policy = policy
-        self.guard = SqlGuard(policy)
+        self.guard = SqlGuard(policy, source_database=self._source_database())
         self.classifications.replace_policy(policy)
         self._refresh_adapter_policy()
+
+    def _source_database(self) -> str | None:
+        database = getattr(self.adapter, "database", None) or getattr(self.adapter, "catalog_database", None)
+        if database:
+            return str(database)
+        if (self.settings.database_adapter or "").lower() == "snowflake":
+            return self.settings.snowflake_database or None
+        try:
+            from privacy_gateway.datasource.dsn import parse_dsn
+
+            return parse_dsn(self.settings.postgres_dsn).database
+        except Exception:
+            return None
 
     def list_schemas(self) -> dict[str, Any]:
         return self.policy.public_schema()
@@ -512,6 +525,7 @@ class GatewayService:
         adapter = create_adapter(self.settings, self.policy, dsn=dsn, kind=kind, snowflake=snowflake)
         previous = self.adapter
         self.adapter = adapter
+        self.guard = SqlGuard(self.policy, source_database=self._source_database())
         dialect = getattr(adapter, "dialect", None)
         if dialect and self.policy.document.dialect_default != dialect:
             self.policy.document.dialect_default = dialect
@@ -592,7 +606,19 @@ class GatewayService:
             )
             raise
         exec_sql = self._transpile_for_adapter(guard.rewritten_sql, guard.dialect)
-        columns, rows = self.adapter.execute(exec_sql)
+        try:
+            columns, rows = self.adapter.execute(exec_sql)
+        except GatewayError as exc:
+            self.audit.append(
+                event_type="query",
+                actor=actor,
+                dialect=dialect,
+                mode="mode1",
+                decision="blocked",
+                reason=exc.message,
+                sql=sql,
+            )
+            raise
         columns, rows = _canonicalize_columns(columns, rows, guard.table)
         dropped = 0
         if guard.phi and guard.k:
@@ -645,7 +671,20 @@ class GatewayService:
             )
             raise
         exec_sql = self._transpile_for_adapter(guard.rewritten_sql, guard.dialect)
-        columns, rows = self.adapter.execute(exec_sql)
+        try:
+            columns, rows = self.adapter.execute(exec_sql)
+        except GatewayError as exc:
+            self.audit.append(
+                event_type="query",
+                actor=actor,
+                session_id=session_id,
+                dialect=dialect,
+                mode="mode2",
+                decision="blocked",
+                reason=exc.message,
+                sql=sql,
+            )
+            raise
         columns, rows = _canonicalize_columns(columns, rows, guard.table)
         session = session_id
         if guard.phi:

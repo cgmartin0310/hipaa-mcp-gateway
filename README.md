@@ -49,8 +49,8 @@ Approved columns flagged `attach_on_human_decode` stay hidden from agents. Mode 
 
 1. Start the stack with Docker Compose (see below). The Decode UI is at http://localhost:8080.
 2. Sign in with the local Decode UI user from `.env.example`.
-3. Open **Data Source**. Choose **PostgreSQL** or **Snowflake**. For Postgres, paste a `postgresql://` URL or fill in host, port, database, username, and password. For Snowflake, enter account, user, role, warehouse, database, and schema, then RSA key-pair (recommended) or a programmatic access token.
-4. Click **Test connection**. Confirm the warehouse version, privilege badge, and discovered schemas. Snowflake has no session-level read-only flag; the probe reports current role/warehouse and inspects `SHOW GRANTS TO ROLE` when allowed.
+3. Open **Data Source**. Choose **PostgreSQL** or **Snowflake**. For Postgres, paste a `postgresql://` URL or fill in host, port, database, username, and password. For Snowflake, enter account, user, role, warehouse, database, and schema, then RSA key-pair (recommended) or a programmatic access token. The Snowflake account identifier normally includes the region and cloud suffix, for example `xy12345.us-east-1` or `xy12345.east-us-2.azure`. Bare account locators such as `xy12345` return 404 from the Snowflake connector.
+4. Click **Test connection**. Confirm the warehouse version, privilege badge, and discovered schemas. Snowflake has no session-level read-only flag; the probe reports current role/warehouse and inspects `SHOW GRANTS TO ROLE` when allowed. If grant inspection is unavailable, the badge is **Read-only unverified** rather than a green read-only check. High-privilege roles such as `ACCOUNTADMIN` are reported as not read-only.
 5. Optionally copy the generated read-only role SQL. Postgres uses the `<READONLY_PASSWORD>` placeholder. Snowflake uses `<RSA_PUBLIC_KEY>` and least-privilege `USAGE` + `SELECT` grants. The gateway never creates credentials or auto-executes grants.
 6. Pick schemas, optionally enable bounded in-VPC sampling, then **Save, connect & scan**.
 7. Review **Schema & Classification → Needs Review**. Mode 1 and Mode 2 stay fail-closed until a human approves the new columns.
@@ -70,6 +70,8 @@ The Decode UI path above is the default. YAML remains available for change-contr
 7. Open **Schema & Classification** in the Decode UI, scan the live PostgreSQL schema, and approve only the exception queue.
 
 The same policy file drives Mode 1, Mode 2, MCP tools, REST responses, and the Decode UI playground queries.
+
+When `DATABASE_ADAPTER=snowflake`, or when the active source database does not match the policy catalog, the gateway starts **fail-closed** with an empty deny-all policy unless `POLICY_PATH` points at an explicit private policy whose catalog matches that source. The bundled `example_clinic` policy is applied only to the local synthetic Postgres `clinic_dw` fixture. Queries that omit the database name (`SCHEMA.TABLE` or bare `TABLE`) are checked against the active source database so a Snowflake session default cannot bypass the catalog allowlist.
 
 ## HIPAA Safe Harbor classifications
 
@@ -299,7 +301,9 @@ docker compose up --build
 - Redis available for `VAULT_BACKEND=redis`
 - Writable policy copy at `/app/data/policy.yaml` so **Save policy** works in Docker
 
-Compose interpolates `.env` with `${VAR:-default}` and does not hardcode `POSTGRES_DSN` or `POLICY_PATH` over those values. The vault DSN stays separate from the queried source database.
+Published Compose ports bind to `127.0.0.1` by default. Set `BIND_HOST=0.0.0.0` only when you intentionally want another interface.
+
+Compose interpolates `.env` with `${VAR:-default}` and does not hardcode `POSTGRES_DSN` or `POLICY_PATH` over those values. The vault DSN stays separate from the queried source database. When `DATABASE_ADAPTER=snowflake` and `POLICY_PATH` is still the default example copy, the gateway writes a fail-closed empty policy instead of applying `example_clinic` to the warehouse.
 
 Compose runs the Postgres adapter with `default_transaction_read_only=on` and a 15s `statement_timeout`.
 
@@ -325,7 +329,7 @@ This project never executes that script and never hardcodes database passwords.
 
 ## Snowflake source warehouse
 
-Set `DATABASE_ADAPTER=snowflake` and the `SNOWFLAKE_*` variables in `.env.example`. Prefer RSA key-pair auth (`SNOWFLAKE_PRIVATE_KEY_PEM`, optional passphrase). A programmatic access token (`SNOWFLAKE_PAT`) is also supported. Password auth is discouraged.
+Set `DATABASE_ADAPTER=snowflake` and the `SNOWFLAKE_*` variables in `.env.example`. Prefer RSA key-pair auth (`SNOWFLAKE_PRIVATE_KEY_PEM`, optional passphrase). A programmatic access token (`SNOWFLAKE_PAT`) is also supported. Password auth is discouraged. Use a full account identifier with region/cloud suffix (`xy12345.us-east-1` or `xy12345.east-us-2.azure`); a bare locator such as `xy12345` returns 404. Point `POLICY_PATH` at a private policy whose catalog matches `SNOWFLAKE_DATABASE`. Leaving the default example policy in place starts the gateway fail-closed with zero approved tables.
 
 The adapter preserves three-part `DATABASE.SCHEMA.TABLE` names, sets `STATEMENT_TIMEOUT_IN_SECONDS`, and never logs PATs, private keys, or passphrases. Apply `sql/snowflake_readonly_role.sql` after replacing `<ROLE_NAME>`, `<WAREHOUSE_NAME>`, `<DATABASE_NAME>`, `<SCHEMA_NAME>`, `<SVC_USER>`, `<ALLOWED_TABLES>`, and `<RSA_PUBLIC_KEY>`. Grant `USAGE` and `SELECT` only. Snowflake cannot force `default_transaction_read_only` on a session; keep the role SELECT-only.
 
