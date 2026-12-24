@@ -30,7 +30,22 @@ class Policy:
         return self.document.default_k
 
     def public_schema(self) -> dict:
-        return self.document.public_schema()
+        payload = self.document.public_schema()
+        visible = []
+        for table in payload.get("tables") or []:
+            if self.match_denied(table.get("database"), table.get("schema"), table.get("table")):
+                continue
+            visible.append(table)
+        payload["tables"] = visible
+        prefixes = sorted(
+            {
+                prefix
+                for table in visible
+                for prefix in (table.get("entity_id_columns") or {}).values()
+            }
+        )
+        payload["token_prefixes"] = prefixes
+        return payload
 
     def match_denied(
         self, database: str | None, schema: str | None, table: str | None
@@ -119,17 +134,31 @@ class Policy:
         return self.resolve_table(None, None, name)
 
 
+def _denied_table_names(document: PolicyDocument) -> set[str]:
+    names: set[str] = set()
+    for item in document.denied_objects:
+        if item.table and item.table != "*":
+            names.add(_norm(item.table))
+    return names
+
+
 def normalize_document(document: PolicyDocument) -> PolicyDocument:
     tables = {_norm(name): table for name, table in document.allowed_tables.items()}
+    denied_names = _denied_table_names(document)
     for table in document.allowed_tables.values():
         ensure_classifications(table)
         source = (table.human_enrichment_source or "").strip()
         if source:
-            if _norm(source) not in tables:
+            if _norm(source) in tables:
+                table.human_enrichment_source = tables[_norm(source)].table
+            elif _norm(source) in denied_names:
+                # Keep the lookup name when the source table is ignored/denied so
+                # re-including it later can restore human-decode enrichment.
+                table.human_enrichment_source = source
+            else:
                 raise ValueError(
                     f"Table {table.table} human_enrichment_source '{source}' is not an allowlisted table."
                 )
-            table.human_enrichment_source = tables[_norm(source)].table
         else:
             table.human_enrichment_source = None
     return document

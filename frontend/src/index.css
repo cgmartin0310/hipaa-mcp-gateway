@@ -149,6 +149,10 @@ button { cursor: pointer; }
   margin-bottom: 22px;
 }
 
+.kpi-grid-5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
 .card {
   background: var(--bg-elev);
   border: 1px solid var(--line);
@@ -269,9 +273,22 @@ th { color: var(--muted); font-weight: 550; font-size: 11px; text-transform: upp
 }
 .badge.needs_review, .badge.unclassified, .badge.unverified { color: #fbbf24; border-color: #fbbf24; }
 .badge.approved { color: var(--ok); border-color: var(--ok); }
+.badge.ignored { color: var(--danger); border-color: var(--danger); margin-left: 6px; }
+.warn { color: #fbbf24; }
+.filter-bar {
+  display: grid;
+  grid-template-columns: minmax(180px, 240px) minmax(220px, 1fr) auto;
+  gap: 12px;
+  align-items: end;
+}
+.hide-ignored { margin-bottom: 8px; }
+.confirm-bar { border-color: color-mix(in srgb, #fbbf24 70%, var(--line)); }
+.classification-table input[type='checkbox'] { width: auto; }
 .field-hint { margin: 6px 0 0; font-size: 12px; line-height: 1.4; }
 
 .table-wrap.tall { max-height: 560px; }
+.tables-panel { max-height: 640px; }
+.tables-panel .row { flex-wrap: nowrap; }
 .classification-table table { min-width: 860px; }
 .classification-table th, .classification-table td { white-space: nowrap; }
 tr.selected td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
@@ -371,5 +388,5 @@ pre.snippet { max-height: 360px; overflow: auto; white-space: pre-wrap; backgrou
 @media (max-width: 980px) {
   .app { grid-template-columns: 1fr; }
   .sidebar { border-right: 0; border-bottom: 1px solid var(--line); }
-  .kpi-grid, .grid-2, .form-grid { grid-template-columns: 1fr; }
+  .kpi-grid, .kpi-grid-5, .grid-2, .form-grid, .filter-bar { grid-template-columns: 1fr; }
 }

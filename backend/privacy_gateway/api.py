@@ -122,6 +122,19 @@ class ApproveBody(BaseModel):
     threshold: float = 0.85
 
 
+class TableStatusBody(BaseModel):
+    table: str
+    status: str
+    reason: str | None = None
+
+
+class BlockBody(BaseModel):
+    items: list[ApproveItem] = Field(default_factory=list)
+    table: str | None = None
+    remaining_unapproved: bool = False
+    previous: list[dict[str, Any]] = Field(default_factory=list)
+
+
 def _raise(exc: GatewayError) -> None:
     raise HTTPException(status_code=exc.http_status, detail=exc.to_dict()) from exc
 
@@ -333,6 +346,74 @@ def classification_update_column(
             ),
         )
         return updated
+    except GatewayError as exc:
+        _raise(exc)
+        raise
+
+
+@router.post("/api/v1/classification/tables/status")
+@router.post("/api/v1/classification/tables/toggle")
+def classification_table_status(body: TableStatusBody, actor: str = Depends(require_human_only)) -> dict[str, Any]:
+    service = get_service()
+    try:
+        result = service.classifications.set_table_status(
+            body.table,
+            body.status,
+            actor=actor,
+            reason=body.reason,
+        )
+        service.replace_policy(service.policy)
+        service.audit.append(
+            event_type="classification_table_status",
+            actor=actor,
+            decision="allowed",
+            reason=(
+                f"Set table {result.get('schema')}.{result.get('table')} "
+                f"status={result.get('status')} reason={result.get('reason') or ''}"
+            ),
+        )
+        return result
+    except GatewayError as exc:
+        _raise(exc)
+        raise
+
+
+@router.post("/api/v1/classification/block")
+def classification_block(body: BlockBody, actor: str = Depends(require_human_only)) -> dict[str, Any]:
+    service = get_service()
+    try:
+        result = service.classifications.block_columns(
+            actor=actor,
+            items=[item.model_dump() for item in body.items],
+            table_name=body.table,
+            remaining_unapproved=body.remaining_unapproved,
+        )
+        service.replace_policy(service.policy)
+        service.audit.append(
+            event_type="classification_block",
+            actor=actor,
+            decision="allowed",
+            reason=f"Blocked {result['count']} column classifications.",
+        )
+        return result
+    except GatewayError as exc:
+        _raise(exc)
+        raise
+
+
+@router.post("/api/v1/classification/block/undo")
+def classification_block_undo(body: BlockBody, actor: str = Depends(require_human_only)) -> dict[str, Any]:
+    service = get_service()
+    try:
+        result = service.classifications.restore_columns(body.previous, actor=actor)
+        service.replace_policy(service.policy)
+        service.audit.append(
+            event_type="classification_block_undo",
+            actor=actor,
+            decision="allowed",
+            reason=f"Restored {result['count']} column classifications after bulk-block.",
+        )
+        return result
     except GatewayError as exc:
         _raise(exc)
         raise

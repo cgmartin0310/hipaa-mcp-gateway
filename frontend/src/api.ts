@@ -97,6 +97,15 @@ export const api = {
     }),
   classificationApprove: (body: Json) =>
     request<Json>('/api/v1/classification/approve', { method: 'POST', body: JSON.stringify(body) }),
+  classificationTableStatus: (body: Json) =>
+    request<Json>('/api/v1/classification/tables/status', { method: 'POST', body: JSON.stringify(body) }),
+  classificationBlock: (body: Json) =>
+    request<Json>('/api/v1/classification/block', { method: 'POST', body: JSON.stringify(body) }),
+  classificationBlockUndo: (previous: Json[]) =>
+    request<Json>('/api/v1/classification/block/undo', {
+      method: 'POST',
+      body: JSON.stringify({ previous }),
+    }),
   classificationExport: () => request<Json>('/api/v1/classification/export'),
   classificationApply: () => request<Json>('/api/v1/classification/apply', { method: 'POST' }),
   exportFile: async (body: Json, format: 'csv' | 'xlsx') => {
