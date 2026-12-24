@@ -1,4 +1,4 @@
-"""Diff a live PostgreSQL schema against the active policy."""
+"""Diff a live database schema against the active policy."""
 
 from __future__ import annotations
 
@@ -8,14 +8,6 @@ from privacy_gateway.classify.heuristics import classify_column
 from privacy_gateway.policy.classification import classification_for
 from privacy_gateway.policy.loader import Policy
 from privacy_gateway.policy.models import ColumnClassification, PolicyDocument, TablePolicy
-
-
-def _denied_tables(document: PolicyDocument) -> set[tuple[str, str]]:
-    denied: set[tuple[str, str]] = set()
-    for item in document.denied_objects:
-        if item.table != "*":
-            denied.add((item.schema_name.lower(), item.table.lower()))
-    return denied
 
 
 def discover_and_merge(
@@ -28,11 +20,11 @@ def discover_and_merge(
 ) -> dict[str, Any]:
     document = policy.document
     schema_names = _schema_names(document, schemas)
-    denied = _denied_tables(document)
     added_columns = 0
     refreshed = 0
     preserved = 0
     new_tables: list[str] = []
+    ignored_tables: list[dict[str, str]] = []
     sampled_columns = 0
     tables_seen = 0
 
@@ -49,7 +41,17 @@ def discover_and_merge(
         }
 
         for table_name, columns in tables.items():
-            if (schema_name.lower(), table_name.lower()) in denied:
+            database = document.catalog.database
+            denied = policy.match_denied(database, schema_name, table_name)
+            if denied:
+                ignored_tables.append(
+                    {
+                        "database": database,
+                        "schema": schema_name,
+                        "table": table_name,
+                        "reason": denied.reason,
+                    }
+                )
                 continue
             match = allowlisted.get(table_name.lower())
             if match is None:
@@ -142,6 +144,7 @@ def discover_and_merge(
         "schemas": schema_names,
         "tables_seen": tables_seen,
         "new_tables": new_tables,
+        "ignored_tables": ignored_tables,
         "added_columns": added_columns,
         "refreshed_suggestions": refreshed,
         "preserved_approved": preserved,
